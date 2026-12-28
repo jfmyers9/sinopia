@@ -134,8 +134,11 @@ and other firmware's files alone. Use a test book with a known passage.
    and the full refresh. Check the chapter count and progress line, then
    turn two more pages and check the battery against light settings.
    Open the center menu. Try Contents by touch and
-   by key, cancel a size change and then apply one. Long-press a word with
-   an installed dictionary. Try Change word and Back to book. Confirm
+   by key, cancel a size change and then apply one. Hold a word and drag
+   each handle. Tap a handle and move it one word with a page key. Cancel
+   and check the same page returns. Repeat and choose Highlight, then
+   check the range under Bookmarks. With a dictionary installed, hold a
+   word and tap Define. Try Change word and Back to book. Confirm
    only actual page turns changed the count.
 3. **Compare.** Reopen [KOReader Sync](../platforms/esp32/x4-networking.md).
    Expect the saved login and Tailscale route for the private host. Check

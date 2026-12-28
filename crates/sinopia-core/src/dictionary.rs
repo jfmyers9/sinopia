@@ -110,9 +110,32 @@ impl DictionaryOverlay {
         if !target.contains(x, y) {
             return None;
         }
+        Self::validated_selection(reader, word.clone())
+    }
+
+    fn validated_selection(
+        reader: &TextReader<'_>,
+        range: Range<usize>,
+    ) -> Option<crate::selection::Selection> {
+        let page = reader.page_text();
+        let last = page.get(range.clone())?.char_indices().next_back()?.0;
         let selection =
-            crate::selection::Selection::between(reader.page_text(), word.start, word.start)?;
-        (selection.range() == *word).then_some(selection)
+            crate::selection::Selection::between(page, range.start, range.start + last)?;
+        (selection.range() == range).then_some(selection)
+    }
+
+    /// Look up the full selection, including multi-word dictionary entries.
+    pub fn open_selection(
+        &mut self,
+        reader: &TextReader<'_>,
+        selection: &crate::selection::Selection,
+    ) -> Change {
+        let range = selection.range();
+        if self.is_open() || Self::validated_selection(reader, range.clone()).is_none() {
+            return Change::None;
+        }
+        self.state = Some(State::Select(range));
+        Change::Opened
     }
 
     /// Open the word under a held contact. A miss leaves the page alone.

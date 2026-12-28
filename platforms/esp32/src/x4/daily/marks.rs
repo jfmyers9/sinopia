@@ -20,7 +20,6 @@ enum Page {
 pub(super) struct Panel {
     marks: Option<Marks>,
     page: Page,
-    from_lookup: bool,
     focus: usize,
     list: List,
     anchor: ReadingPosition,
@@ -233,7 +232,6 @@ impl Panel {
     fn back(&mut self) -> Action {
         match self.page {
             Page::Main | Page::Progress => Action::Close,
-            Page::Select(_) if self.from_lookup => Action::Close,
             Page::Select(_) => self.go(Page::Main, 1),
             Page::Detail(_) => self.go(Page::Main, self.list.last),
             Page::Remove(i) => self.go(Page::Detail(i), 4),
@@ -345,25 +343,26 @@ impl Reader<'_> {
         host: &impl Host,
         progress: bool,
     ) -> Result<bool> {
-        self.show_marks(panel, host, progress, None)
+        let view = self.marks_panel(progress)?;
+        self.show(panel, host, View::Marks(view))
     }
 
-    pub(super) fn open_highlight(
+    pub(super) fn save_selection(
         &mut self,
         panel: &mut impl Display<Error = io::Error>,
         host: &impl Host,
         selection: Selection,
     ) -> Result<bool> {
-        self.show_marks(panel, host, false, Some(selection))
+        let mut view = self.marks_panel(false)?;
+        if view.marks.is_none() {
+            return self.show(panel, host, View::Marks(view));
+        }
+        view.page = Page::Select(selection);
+        self.stage(panel, host, View::Marks(view))?;
+        self.marks_input(panel, host, Event::Button(Button::Middle))
     }
 
-    fn show_marks(
-        &mut self,
-        panel: &mut impl Display<Error = io::Error>,
-        host: &impl Host,
-        progress: bool,
-        selection: Option<Selection>,
-    ) -> Result<bool> {
+    fn marks_panel(&self, progress: bool) -> Result<Box<Panel>> {
         let session = self.app.session();
         let anchor = session.displayed().ok_or("Missing book")?;
         let marks = if progress {
@@ -376,14 +375,7 @@ impl Reader<'_> {
             marks,
             list: List::default(),
             anchor,
-            from_lookup: selection.is_some(),
-            page: if progress {
-                Page::Progress
-            } else if missing {
-                Page::Main
-            } else {
-                selection.map_or(Page::Main, Page::Select)
-            },
+            page: if progress { Page::Progress } else { Page::Main },
             focus: if progress {
                 4
             } else if missing {
@@ -393,7 +385,7 @@ impl Reader<'_> {
             },
             error: missing.then_some("Could not read bookmarks"),
         };
-        self.show(panel, host, View::Marks(Box::new(view)))
+        Ok(Box::new(view))
     }
 
     pub(super) fn marks_input(

@@ -490,6 +490,26 @@ fn hold_and_swipe_use_shared_classifier_and_elapsed_time() {
 }
 
 #[test]
+fn selection_preserves_diagonal_and_short_drags_only_on_clean_release() {
+    let mut touch = Touch::open().unwrap();
+    touch.selecting = true;
+    for end in [(82, 87), (300, 285)] {
+        point(&mut touch, 66, 79);
+        point(&mut touch, end.0, end.1);
+        assert_eq!(status(&mut touch, 0x80), Some(Event::Drag((66, 79), end)));
+        assert_eq!(status(&mut touch, 0x80), None);
+    }
+    point(&mut touch, 66, 79);
+    point(&mut touch, 200, 250);
+    assert_eq!(status(&mut touch, 0x82), None);
+    assert_eq!(status(&mut touch, 0x80), None);
+    touch.selecting = false;
+    point(&mut touch, 66, 79);
+    point(&mut touch, 200, 250);
+    assert_eq!(status(&mut touch, 0x80), None);
+}
+
+#[test]
 fn home_releases_once_and_never_mixes_with_touch() {
     let mut touch = Touch::open().unwrap();
     for value in [0x90, 0x10, 0, 0x90] {

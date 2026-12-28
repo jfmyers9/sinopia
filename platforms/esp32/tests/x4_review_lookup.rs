@@ -230,6 +230,16 @@ impl Rig<'_> {
         assert_eq!(self.panel.updates, before + updates, "{event:?}");
     }
 
+    fn define_green(&mut self) {
+        // Admit exactly one temporary selection frame. Define must
+        // release it and present the dictionary in the original buffer.
+        assert_eq!(self.worker.frames_left.replace(1), 0);
+        self.send(GREEN, 1);
+        assert!(self.reader.selecting());
+        assert_eq!(self.worker.frames_left.get(), 0);
+        self.send(tap(75, 120), 1);
+    }
+
     fn type_text(&mut self, text: &str) {
         let rows = ["1234567890", "qwertyuiop", "asdfghjkl@", "zxcvbnm.-_"];
         for c in text.chars() {
@@ -504,7 +514,7 @@ fn exercise(_name: &str, attempts: impl IntoIterator<Item = (Attempt, &'static s
         handles
     };
     check_spare(&book, 2);
-    rig.send(GREEN, 1);
+    rig.define_green();
     rig.send(Event::Poll, 0);
     assert!(rig.reader.loading());
     check_spare(&book, 0);
@@ -550,7 +560,7 @@ fn exercise(_name: &str, attempts: impl IntoIterator<Item = (Attempt, &'static s
 
         // No idle poll between returning from review and the first lookup,
         // or between dismissing that definition and turning the page.
-        rig.send(GREEN, 1);
+        rig.define_green();
         if batched {
             // Reuse both released slots across three validation batches,
             // without polling a stale transfer or disturbing the passage.

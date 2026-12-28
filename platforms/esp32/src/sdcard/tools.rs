@@ -13,6 +13,22 @@ impl Session<'_> {
         &self.tools
     }
 
+    /// Replace a suspended selection with dictionary tools in one presentation.
+    pub(crate) fn define_selection(
+        &mut self,
+        frame: &mut Frame,
+        display: &mut impl Display<Error = std::io::Error>,
+        selection: &sinopia_core::selection::Selection,
+    ) -> Result<()> {
+        let change = self.tools.define_selection(self.screen.reader(), selection);
+        if change != Change::Opened {
+            return Err("Invalid dictionary selection".into());
+        }
+        self.resume_reading();
+        self.show_tools(frame, display, change)?;
+        Ok(())
+    }
+
     /// Transfer a held word to the X4 marks editor. Restore the backing
     /// page in memory so cancelling the editor returns to the clean book.
     /// The caller immediately presents the new overlay, never the backing

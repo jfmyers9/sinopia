@@ -9,6 +9,7 @@ use sinopia_core::Input::{Next, Previous};
 use sinopia_esp32::waveshare::Button::{HoldMiddle, Middle, Page};
 use sinopia_reader::Limits;
 
+const DEFINE: Input = Reader(Event::Touch(Tap(75, 120)));
 const HOLD: Input = Reader(Event::Touch(GREEN));
 const POLL: Input = Reader(Event::Poll);
 const FIRST: Input = Reader(Event::Touch(Tap(240, 400)));
@@ -103,6 +104,7 @@ fn home_stops_lookup_and_switches_without_stale_results_or_lost_turns() {
     ] {
         let saved = copies(&progress);
         send(&mut reader, &mut panel, HOLD, 1);
+        send(&mut reader, &mut panel, DEFINE, 1);
         let hidden = reader.app().session().tools().totals();
         let stats = copies(&history);
         assert_eq!(hidden.turns, turns);
@@ -145,12 +147,12 @@ fn home_stops_lookup_and_switches_without_stale_results_or_lost_turns() {
 
     // Held Previous dismisses directly. Home can then cover a new job
     // during deep sleep, which must discard it across the cold restart.
-    for input in [HOLD, SECOND, Reader(Event::Button(HoldMiddle))] {
+    for input in [HOLD, DEFINE, SECOND, Reader(Event::Button(HoldMiddle))] {
         send(&mut reader, &mut panel, input, 1);
     }
     assert!(reader.reading());
     assert_eq!(panel.last, page);
-    for input in [HOLD, FIRST, POLL, home_pad()] {
+    for input in [HOLD, DEFINE, FIRST, POLL, home_pad()] {
         send(&mut reader, &mut panel, input, usize::from(input != POLL));
     }
     let saved = copies(&progress);

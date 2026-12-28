@@ -9,6 +9,7 @@ pub mod diagnostics;
 mod marks;
 mod notes;
 mod reading;
+mod selection;
 mod statistics;
 mod usb;
 use crate::sdcard::appearance;
@@ -83,6 +84,16 @@ pub trait Host {
     }
 }
 
+fn copy_page(frame: &mut Frame, app: &App<'_>) {
+    let page = app.frame();
+    for (row, source) in frame
+        .rows_mut()
+        .zip(page.pixels().chunks_exact(page.stride()))
+    {
+        row.copy_from_slice(source);
+    }
+}
+
 fn frame(host: &impl Host) -> Result<Frame> {
     let frame = Frame::with_format(480, 800, PixelFormat::Mono1, 48_000)?;
     host.check_frame(frame.pixels())?;
@@ -99,6 +110,7 @@ enum View {
     Home(home::Home),
     Statistics(Box<statistics::Panel>),
     Marks(Box<marks::Panel>),
+    Selection(Box<selection::Panel>),
     #[cfg(feature = "catalog")]
     Catalog(Box<catalog::Browser>),
     Menu(menu::Menu),
@@ -455,6 +467,33 @@ impl<'a> Reader<'a> {
         self.show(panel, host, View::Setup(Box::new(form)))
     }
 
+    /// Draw over the acknowledged page, retaining its links, saved
+    /// underlines and footer. Only arm targets after a successful refresh.
+    fn show_on_page(
+        &mut self,
+        panel: &mut impl Display<Error = io::Error>,
+        host: &impl Host,
+        draw: impl FnOnce(&mut Frame, &App<'_>) -> Result<View>,
+    ) -> Result<bool> {
+        if let Some(overlay) = &mut self.overlay {
+            let view = draw(&mut overlay.frame, &self.app)?;
+            panel.present(&overlay.frame)?;
+            overlay.view = view;
+        } else {
+            let mut image = frame(host)?;
+            let view = draw(&mut image, &self.app)?;
+            panel.present(&image)?;
+            self.app.step(panel, Event::Sleep, &LABELS)?;
+            self.overlay = Some(Overlay {
+                view,
+                frame: image,
+                from_home: false,
+                shortcut: Shortcut::None,
+            });
+        }
+        Ok(false)
+    }
+
     fn show(
         &mut self,
         panel: &mut impl Display<Error = io::Error>,
@@ -498,6 +537,7 @@ impl<'a> Reader<'a> {
             View::Appearance(editor, _) => {
                 editor.draw(&mut overlay.frame, appearance::catalog(self.root))?
             }
+            View::Selection(s) => s.draw(&mut overlay.frame, &self.app)?,
             View::Marks(marks) => marks.draw(&mut overlay.frame, self.app.session().reader())?,
             View::Usb(usb) => usb.draw(&mut overlay.frame, self.root)?,
             View::Device(menu) => menu.draw(&mut overlay.frame)?,
@@ -1115,7 +1155,7 @@ impl<'a> Reader<'a> {
                         .session
                         .begin_dictionary_highlight(&mut self.app.frame, g)?
                 {
-                    return self.open_highlight(panel, host, selection);
+                    return self.show_selection(panel, host, selection);
                 }
                 let session = self.app.session();
                 let shelf = session.library_open() && !session.shelf_actions_open();
@@ -1132,11 +1172,14 @@ impl<'a> Reader<'a> {
                 {
                     return self.open_marks(panel, host, true);
                 }
-                if !self.lookup
-                    && self.reading()
-                    && matches!(event, Event::Touch(Gesture::Hold(..)))
+                if self.reading()
+                    && let Event::Touch(Gesture::Hold(x, y)) = event
                 {
-                    return Ok(false);
+                    return if self.lookup {
+                        self.select_at(panel, host, x, y)
+                    } else {
+                        Ok(false)
+                    };
                 }
                 let open = match event {
                     Event::Touch(g) => {
@@ -1313,6 +1356,7 @@ impl<'a> Reader<'a> {
                 };
             }
             Some((View::Note(_), _)) => return self.note_input(panel, host, event),
+            Some((View::Selection(_), _)) => return self.selection_input(panel, host, event),
             Some((View::Marks(_), _)) => return self.marks_input(panel, host, event),
             Some((View::Menu(menu), _)) => {
                 let next = match menu.input(event) {

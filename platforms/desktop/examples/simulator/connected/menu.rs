@@ -102,6 +102,7 @@ impl<'a, D: Display<Error = io::Error>> Menu<'a, D> {
                     move_focus(selected, items.len(), Command::Up)
                 }
                 Key::Touch(_)
+                | Key::Drag(..)
                 | Key::Text(_)
                 | Key::Erase
                 | Key::Menu

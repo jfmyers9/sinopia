@@ -90,6 +90,32 @@ impl Selection {
         }
         true
     }
+    /// Move just one handle to the word under a release. In punctuation
+    /// keep the last whole word on the selected side of the gap. Crossing
+    /// the fixed word collapses the range to that word.
+    pub fn move_edge(&mut self, page: &str, start: bool, byte: usize) -> bool {
+        let Some(first) = &self.first else {
+            return false;
+        };
+        let fixed = if (first.start <= self.cursor.start) == start {
+            &self.cursor
+        } else {
+            first
+        };
+        let Some(next) = Self::between(page, fixed.start, byte) else {
+            return false;
+        };
+        let previous = self.range();
+        if (start && next.cursor.start > fixed.start) || (!start && next.cursor.start < fixed.start)
+        {
+            self.cursor = fixed.clone();
+            self.start();
+        } else {
+            *self = next;
+        }
+        self.range() != previous
+    }
+
     /// Adjust one edge by a whole word without crossing the opposite edge.
     /// Taps can run backwards. After adjustment the moving edge is the cursor.
     pub fn adjust(&mut self, page: &str, start: bool, direction: Input) -> bool {
@@ -159,6 +185,22 @@ pub(crate) fn visible(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn handles_snap_in_both_directions_and_stop_at_each_other() {
+        let page = "Un café, tout chaud";
+        let at = page.find("tout").unwrap();
+        let mut s = Selection::between(page, at, at).unwrap();
+        assert!(s.move_edge(page, true, 4));
+        assert!(s.move_edge(page, false, 16));
+        assert_eq!(&page[s.range()], "café, tout chaud");
+        assert!(s.move_edge(page, false, page.find(',').unwrap()));
+        assert_eq!(&page[s.range()], "café");
+        assert!(!s.move_edge(page, true, 12));
+        assert!(!s.move_edge(page, false, page.find('é').unwrap() + 1)); // interior UTF-8 byte
+        assert!(s.adjust(page, false, Input::Next));
+        assert_eq!(&page[s.range()], "café, tout");
+    }
+
     #[test]
     fn adjust_either_edge_of_a_reverse_selection() {
         let page = "Un café, tout chaud";

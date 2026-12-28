@@ -74,7 +74,7 @@ Select a word, use the arrows to page through longer definitions and
 press Select to return to the same word. Back returns to the book.
 Reopen the tool to switch slots or retry after fixing a damaged set.
 
-On X4 Pro, hold a word on the page or open **More → Dictionary**.
+On X4 Pro, hold a word and tap **Define** or open **More → Dictionary**.
 Choose a dictionary if asked. Tap **Change word**, move with **Previous word**
 or **Next word**, then tap **Look up**. Open **Full entry** to read a longer
 definition. With several dictionaries installed, tap the numbered source

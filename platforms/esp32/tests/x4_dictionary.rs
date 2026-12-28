@@ -313,7 +313,11 @@ fn daily_step(reader: &mut daily::Reader<'_>, panel: &mut Panel, event: Event, r
             .unwrap()
     );
     assert_eq!(panel.accepted, before + redraws, "{event:?}");
-    assert_eq!(panel.last, checksum(reader.app().frame()));
+    if reader.selecting() {
+        assert_ne!(panel.last, checksum(reader.app().frame()));
+    } else {
+        assert_eq!(panel.last, checksum(reader.app().frame()));
+    }
 }
 
 #[test]
@@ -381,6 +385,7 @@ fn daily_cancel_then_turn_immediately_and_resume_the_acknowledged_page() {
     let saved = copies(&progress);
     let turns = reader.app().session().tools().totals().turns;
     daily_step(&mut reader, &mut panel, held, 1);
+    daily_step(&mut reader, &mut panel, point(75, 120, 80), 1);
     assert!(reader.loading());
     let history = copies(&stats);
     let hidden = reader.app().session().tools().totals();
@@ -434,6 +439,7 @@ fn daily_cancel_then_turn_immediately_and_resume_the_acknowledged_page() {
     daily_step(&mut reader, &mut panel, point(10, 400, 70), 1);
     assert_eq!(panel.last, page);
     daily_step(&mut reader, &mut panel, point(110, 50, 620), 1);
+    daily_step(&mut reader, &mut panel, point(75, 120, 80), 1);
     for updates in [0, 0, 1] {
         daily_step(&mut reader, &mut panel, Poll, updates);
     }
@@ -455,6 +461,7 @@ fn daily_cancel_then_turn_immediately_and_resume_the_acknowledged_page() {
     // restore the passage directly, with no stale definition on a poll.
     daily_step(&mut reader, &mut panel, point(10, 400, 70), 1);
     daily_step(&mut reader, &mut panel, point(110, 50, 600), 1);
+    daily_step(&mut reader, &mut panel, point(75, 120, 80), 1);
     daily_step(&mut reader, &mut panel, Poll, 0);
     assert!(reader.loading());
     let saved = copies(&progress);

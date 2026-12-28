@@ -188,6 +188,8 @@ fn changing_zones_preserves_passage_lookup_swipes_and_physical_keys() {
     assert_eq!(reader.app().session().displayed(), Some(anchor));
     let hold = Input::Reader(Event::Touch(Gesture::Hold(110, 50)));
     panel.press(&mut reader, &[hold]);
+    assert!(reader.selecting());
+    panel.press(&mut reader, &[tap(75, 120)]);
     assert!(reader.app().session().tools().active());
     panel.press(&mut reader, &[BACK, tap(240, 400)]);
     assert!(!reader.reading());
@@ -258,6 +260,8 @@ fn settings_before_first_open_persist_without_changing_the_reading_anchor() {
             hold,
         ],
     );
+    assert!(reader.selecting());
+    panel.press(&mut reader, &[tap(75, 120)]);
     assert!(reader.app().session().tools().active());
     assert_eq!(reader.app().session().displayed(), Some(anchor));
 }

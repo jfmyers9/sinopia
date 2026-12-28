@@ -60,6 +60,7 @@ pub enum Key {
     Wake,
     Connect,
     Touch(sinopia_core::touch::Gesture),
+    Drag((u16, u16), (u16, u16)),
     Text(char),
     Erase,
 }
@@ -81,6 +82,7 @@ impl std::fmt::Debug for Key {
             Self::Sleep => "Sleep",
             Self::Wake => "Wake",
             Self::Touch(_) => "Touch",
+            Self::Drag(..) => "Drag",
             Self::Connect => "Connect",
             Self::Text(_) => "Text(redacted)",
             Self::Erase => "Erase",
@@ -140,6 +142,7 @@ SD uses Up/Down for pages, Enter for Middle, Esc for hold, M for tools.
 Kindle starts on the shelf. Enter opens, Left/Right turn pages, Up opens tools.
 Tap either side or swipe horizontally to turn. Tap the middle for Aa,
 upper middle for tools or lower middle for the shelf. Hold a word for lookup.
+On x4-daily, hold a word to select and drag either handle (drag:x,y,x,y).
 Replay panel pixels with tap:240,400 hold:60,44 swipe:left (or right/up/down).
 Press Q to quit.";
 

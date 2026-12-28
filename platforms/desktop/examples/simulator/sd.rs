@@ -25,7 +25,7 @@ const SHELF: ShelfLabels = ShelfLabels::BUTTONS;
 
 fn button(key: Key) -> Button {
     match key {
-        Key::Touch(_) => unreachable!("route gestures before buttons"),
+        Key::Touch(_) | Key::Drag(..) => unreachable!("route gestures before buttons"),
         Key::Home
         | Key::HoldHome
         | Key::Power

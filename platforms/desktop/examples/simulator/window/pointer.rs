@@ -214,6 +214,16 @@ impl Pointer {
                 let ms = now.saturating_duration_since(contact.since).as_millis() as u64;
                 let (w, h) = view.frame;
                 let end = view.pixel(point)?;
+                // The reader knows whether this is a handle drag or a swipe.
+                // Preserve short and diagonal movements until dispatch.
+                if layout.daily()
+                    && !matches!(
+                        touch::classify(w, h, start, end, ms),
+                        Some(Gesture::Tap(..) | Gesture::Hold(..))
+                    )
+                {
+                    return Some(Key::Drag(start, end));
+                }
                 let gesture = if (w, h) == (480, 800) {
                     crate::sd::x4::contact(start, end, ms)?
                 } else {

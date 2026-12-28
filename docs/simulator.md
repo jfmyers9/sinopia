@@ -42,8 +42,16 @@ Use the top-right layout button for **Cover list** (the default, five books),
 **Card order** below the title to change collection and file order.
 Choose a layout and file order, then press **P** twice to sleep and wake.
 Reopen Library to check the same settings. Filters reset to All books.
-In a book, tap the page center → **Bookmarks → Highlight text**. Tap two
-words, adjust **Start** or **End**, then choose **Save**. Turn a page and
+
+Hold a word for half a second and release. Drag either round handle to
+another word. The selection snaps into place on release. Tap a handle to
+make it the filled one and press **↑ / ↓** to move it one word at a time.
+Choose **Define**, **Highlight** or **Cancel**. The selection stays on this
+page. **Esc** cancels and **Enter** saves a highlight.
+
+The reading menu also offers **Bookmarks → Highlight text**. Use the
+page keys to move by word and **Enter** to choose each endpoint, or tap
+two words, adjust **Start** or **End**, then choose **Save**. Turn a page and
 return via **Bookmarks** and the **Highlights** filter. In **Book page**, tap the footer for chapter shortcuts.
 Try **Quiet page** in **Reading defaults** or **Text & layout** to hide
 the footer while keeping the same lines on the page. To reverse the
@@ -247,6 +255,8 @@ to the word on the next press. **Esc** returns to the same page.
 ## Reproduce a problem
 
 Use `tap:x,y`, `hold:x,y` or `swipe:left` (also right, up or down).
+On `x4-daily`, use `drag:x1,y1,x2,y2` for a handle drag. On a fresh
+card with the sample EPUB, `--script 'select select down hold:110,50 drag:170,65,225,50 tap:216,120'` highlights “Green Buoy”.
 Coordinates start at the top left of the logical panel. For example,
 `--device x4-pro --demo 'swipe:left tap:240,400 tap:350,304 tap:240,496'`
 turns a page and increases the type size on a fresh card. The script

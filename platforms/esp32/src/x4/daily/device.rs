@@ -476,7 +476,7 @@ impl Reader<'_> {
             }
             Item::Dictionary => {
                 let mut choices = Panel::new(Page::Dictionary)?;
-                choices.choice(Item::Lookup(true), "Hold word to look up", self.lookup)?;
+                choices.choice(Item::Lookup(true), "Hold to select text", self.lookup)?;
                 choices.choice(Item::Lookup(false), "Disable long press", !self.lookup)?;
                 self.show(panel, host, View::Device(choices))
             }
