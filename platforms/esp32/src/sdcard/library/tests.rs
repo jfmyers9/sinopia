@@ -353,7 +353,7 @@ fn all_layouts_preserve_every_copy_and_count_their_own_full_windows() {
             for (i, book) in shelf.books().iter().enumerate() {
                 assert_eq!(book.locations.len(), 1);
                 assert_eq!(
-                    super::copy_label(shelf, i),
+                    shelf.copy_label(i),
                     (n > 1).then(|| book.locations[0].file_stem().unwrap().to_str().unwrap())
                 );
                 assert!(seen.insert(book.locations[0].clone()));
@@ -407,11 +407,11 @@ fn view_survives_restart_and_uses_the_last_committed_backup() {
     fs::write(&record, b"incomplete").unwrap();
     fs::write(record.with_extension("new"), b"v1 list az\n").unwrap();
     let f = Fixture::new(&card.0);
-    assert!(f.preference().layout == Layout::Grid && f.preference().order == Order::Card);
+    assert!(f.preference().layout == Layout::Grid && f.preference().order == Order::Native);
     drop(f);
     fs::write(&backup, b"bad").unwrap();
     let f = Fixture::new(&card.0);
-    assert!(f.preference().layout == Layout::List && f.preference().order == Order::Card);
+    assert!(f.preference().layout == Layout::List && f.preference().order == Order::Native);
     assert_eq!(fs::read(&record).unwrap(), b"incomplete");
 }
 
@@ -479,7 +479,7 @@ fn oversized_shelf_falls_back_without_erasing_the_saved_order() {
         fs::write(card.0.join(format!("book-{i}.epub")), b"broken").unwrap();
     }
     let mut f = Fixture::new(&card.0);
-    assert!(f.preference().order == Order::Card);
+    assert!(f.preference().order == Order::Native);
     assert_eq!(f.session.shelf().unwrap().page_count(), Some(26));
     f.key(NEXT);
     f.key(PREV);
@@ -622,4 +622,30 @@ fn unavailable_file_cannot_forward_a_saved_passages_request() {
     assert!(f.session.library_open());
     assert!(!f.session.take_saved_request());
     assert_eq!(f.session.displayed(), None);
+}
+
+#[test]
+fn continue_reading_uses_saved_progress_and_excludes_finished_copies() {
+    use sinopia_core::{ProgressStore, ReadingPosition};
+    let card = fixture("continue");
+    let source = card.0.join("Books/one.epub");
+    fs::write(&source, EPUB).unwrap();
+    fs::write(card.0.join("Books/two.epub"), EPUB).unwrap();
+    let mut f = Fixture::new(&card.0);
+    let id = f.session.shelf().unwrap().selected().unwrap().id.unwrap();
+    let anchor = ReadingPosition {
+        chapter: Some(1),
+        byte_offset: 0,
+    };
+    let mut store = sinopia_storage::FileProgressStore::on_fat(card.0.join("Sinopia"));
+    store.save(id, anchor).unwrap();
+    f.view(FILTER, 3);
+    assert_eq!(f.session.shelf().unwrap().books().len(), 2);
+    f.key(Tools);
+    f.key(NEXT);
+    f.key(Middle);
+    assert!(f.session.shelf().unwrap().books().is_empty());
+    assert_eq!(store.load(id).unwrap(), Some(anchor));
+    f.view(FILTER, 2);
+    assert_eq!(f.session.shelf().unwrap().books().len(), 2);
 }

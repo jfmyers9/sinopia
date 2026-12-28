@@ -6,6 +6,7 @@ use sinopia_core::{
     Frame, Input, TextError,
     controls::{Change, PortraitRow, bookshelf::Labels},
 };
+use sinopia_storage::library::views::Filter;
 
 impl Browser {
     fn can_page(shelf: &Shelf, direction: Input) -> bool {
@@ -30,17 +31,9 @@ impl Browser {
             return false;
         }
         let previous = shelf.page_number();
-        // Advance once from the window edge, never presenting or opening
-        // an intervening row. Roll back temporary focus on a failed scan.
-        let focus = shelf.focus();
-        shelf.focus_row(match direction {
-            Input::Next => shelf.books().len() - 1,
-            Input::Previous => 0,
-        });
-        if matches!(shelf.step(direction), Ok(true)) {
+        if matches!(shelf.turn_page(direction), Ok(true)) {
             self.after_navigation(previous, Change::Redraw, card, current)
         } else {
-            shelf.focus_row(focus);
             self.message = Some(labels.scan_error);
             true
         }
@@ -94,7 +87,8 @@ impl Browser {
             let row = &self.rows[i];
             let labels = PortraitRow {
                 title: &book.title,
-                author: super::copy_label(shelf, i)
+                author: shelf
+                    .copy_label(i)
                     .filter(|label| *label != book.title)
                     .unwrap_or(&book.author),
                 filename: &row.detail[row.filename_start..],
@@ -228,8 +222,15 @@ impl Paint<'_> {
             }
         }
         for (left, text) in [
-            (12, b.views.collection().unwrap_or("All books")),
-            (248, b.views.order.title()),
+            (
+                12,
+                match b.views.collection() {
+                    Some(Filter::Continue) => "Continue",
+                    Some(other) => other.title(),
+                    None => "All books",
+                },
+            ),
+            (248, b.views.order.label("Card order")),
         ] {
             self.outline(left, 70, 220, 56);
             self.label

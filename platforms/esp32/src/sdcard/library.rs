@@ -120,30 +120,6 @@ impl Current<'_> {
     }
 }
 
-// Repeated title/author pairs are indistinguishable in a list. Prefer a
-// filename, or the containing folder when the names also match. Avoid
-// displaying the generated identity used by catalog downloads.
-fn copy_label(shelf: &Shelf, index: usize) -> Option<&str> {
-    let book = &shelf.books()[index];
-    let path = &book.locations[0];
-    let mut duplicate = false;
-    let mut same_name = false;
-    for (i, other) in shelf.books().iter().enumerate() {
-        if i != index && other.title == book.title && other.author == book.author {
-            duplicate = true;
-            same_name |= other.locations[0].file_name() == path.file_name();
-        }
-    }
-    if !duplicate {
-        return None;
-    }
-    let stem = path.file_stem()?.to_str()?;
-    if !same_name && BookId::from_key(stem).is_none() {
-        return Some(stem);
-    }
-    path.parent()?.file_name()?.to_str()
-}
-
 impl Browser {
     fn open(
         card: Option<&Card<'_>>,

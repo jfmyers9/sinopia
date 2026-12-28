@@ -370,13 +370,18 @@ to go back. On startup, an available saved book reopens directly.
 to choose **Cover list** (default, five books), **Cover grid** (four) or
 **Compact list** (eight). Below the title, choose a collection or file
 order. Tap **…**, hold a book or hold both page keys to open **Book details**. From there you can mark a favourite, change finished status, open saved passages or inspect the file.
-Choose **All books** to leave **Favourites** or **Finished**. The reader
+Choose **Continue reading** for the current book and books with saved
+positions. Marking a book finished removes it from this view without
+clearing the position. Choose **All books** to leave any collection. The reader
 remembers the layout and file order across sleep. A new Library
 opens on All books so a previous filter cannot hide new additions.
 The footer shows the current page and total. Each file gets its own slot,
 including copies that share a reading position. The list uses filenames
 to distinguish copies on the same page. Sorted views and collections
-cover up to 128 paths and 24 KiB of path names.
+cover up to 128 paths and 24 KiB of path names. File order folds ASCII
+case. Filtering checks at most five EPUBs per poll. Cancel between batches
+to keep the original shelf. The path limits apply per view and exclude
+ID tables, parser buffers and covers.
 Use card order for larger libraries. Cover layouts decode up to five jackets
 per page. A missing or oversized image gets a fallback.
 
