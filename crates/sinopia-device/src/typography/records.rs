@@ -1,9 +1,13 @@
 //! Single writer. The host commits the legacy size first. This supplementary
 //! record is usable only for that size and book, even after FAT recovery.
 //! Format: "1 <book> <serif|sans> <size> <margin> <gap> <checksum>\n".
-//! At most 52 ASCII bytes per file. The FAT helper reads at most 65 bytes
+//! Version 2 stores a PackedType in 64 ASCII bytes including checksum. The FAT helper reads at most 65 bytes
 //! per candidate, syncs .new and keeps the last valid record as .bak.
-use sinopia_core::{BookId, TextStyle, controls::TypeSettings};
+use super::PackedType;
+use sinopia_core::{
+    BookId, TextStyle,
+    controls::{TypeSettings, type_draft::TypeDraft},
+};
 use sinopia_storage::fat;
 use std::{
     fs, io,
@@ -17,7 +21,7 @@ fn checksum(fields: &str) -> u32 {
     })
 }
 
-fn decode(text: &str) -> Option<([u8; 16], TypeSettings)> {
+fn decode(text: &str) -> Option<([u8; 16], TypeDraft, bool)> {
     let (fields, check) = text.strip_suffix('\n')?.rsplit_once(' ')?;
     if check.len() != 8
         || !check.bytes().all(|b| b.is_ascii_hexdigit())
@@ -25,9 +29,32 @@ fn decode(text: &str) -> Option<([u8; 16], TypeSettings)> {
     {
         return None;
     }
-    let mut parts = fields.strip_prefix("1 ")?.split(' ');
+    let mut parts = fields.split(' ');
+    let version = parts.next()?;
     let id: [u8; 16] = parts.next()?.as_bytes().try_into().ok()?;
     if !id.iter().all(u8::is_ascii_hexdigit) {
+        return None;
+    }
+    if version == "2" {
+        let packed = PackedType::decode(parts.next()?)?;
+        if parts.next().is_some() || packed.face > 1 || packed.style.font_size == 0 || packed.quiet
+        {
+            return None;
+        }
+        return Some((
+            id,
+            TypeDraft {
+                settings: TypeSettings {
+                    font: packed.face as usize,
+                    style: packed.style,
+                },
+                layout: packed.layout,
+                justified: packed.justified,
+            },
+            true,
+        ));
+    }
+    if version != "1" {
         return None;
     }
     let font = match parts.next()? {
@@ -47,7 +74,15 @@ fn decode(text: &str) -> Option<([u8; 16], TypeSettings)> {
         margin: pixels()?,
         line_gap: pixels()?,
     };
-    (style.font_size != 0 && parts.next().is_none()).then_some((id, TypeSettings { font, style }))
+    (style.font_size != 0 && parts.next().is_none()).then_some((
+        id,
+        TypeDraft {
+            settings: TypeSettings { font, style },
+            layout: Default::default(),
+            justified: false,
+        },
+        false,
+    ))
 }
 
 // The host supplies a trusted root. Check its typography directory and
@@ -93,17 +128,59 @@ fn record_path(root: &Path, book: BookId, writing: bool) -> io::Result<PathBuf> 
 /// Read without repairing or migrating anything. A valid but mismatched
 /// primary never resurrects a backup with an earlier size.
 pub fn load(root: &Path, book: BookId, size: u16) -> TypeSettings {
+    load_draft(root, book, size, false).settings
+}
+
+pub fn load_draft(root: &Path, book: BookId, size: u16, justified: bool) -> TypeDraft {
     if let Ok(path) = record_path(root, book, false)
-        && let Ok(Some((id, settings))) = fat::load(&path, decode)
+        && let Ok(Some((id, mut draft, explicit))) = fat::load(&path, decode)
         && id == book.to_string().as_bytes()
-        && settings.style.font_size == size
+        && draft.settings.style.font_size == size
     {
-        return settings;
+        if !explicit {
+            draft.justified = justified
+        }
+        return draft;
     }
-    TypeSettings {
-        font: 0,
-        style: TextStyle::new(size),
+    TypeDraft {
+        settings: TypeSettings {
+            font: 0,
+            style: TextStyle::new(size),
+        },
+        layout: Default::default(),
+        justified,
     }
+}
+
+/// A compact editor only changes the basic fields. Retain the extended
+/// record when this book was previously edited on a touch host.
+pub fn save_compact(root: &Path, book: BookId, draft: TypeDraft) -> io::Result<()> {
+    if let Some((id, _, true)) = fat::load(&record_path(root, book, false)?, decode)?
+        && id == book.to_string().as_bytes()
+    {
+        save_draft(root, book, draft)
+    } else {
+        save(root, book, draft.settings)
+    }
+}
+
+/// The two built-in faces have fixed keys 0 (serif) and 1 (sans).
+pub fn save_draft(root: &Path, book: BookId, draft: TypeDraft) -> io::Result<()> {
+    if draft.settings.font > 1 || draft.settings.style.font_size == 0 {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let packed = PackedType {
+        face: draft.settings.font as u64,
+        style: draft.settings.style,
+        layout: draft.layout,
+        justified: draft.justified,
+        quiet: false,
+    }
+    .encode()
+    .ok_or(io::ErrorKind::InvalidInput)?;
+    let fields = format!("2 {book} {packed}");
+    let record = format!("{fields} {:08x}\n", checksum(&fields));
+    fat::save(&record_path(root, book, true)?, &record, decode)
 }
 
 /// Save after successful display and legacy size commit. Hosts enforce
@@ -179,6 +256,41 @@ mod tests {
             font: 0,
             style: TextStyle::new(size),
         }
+    }
+
+    #[test]
+    fn extended_record_migrates_only_on_apply_and_recovers_the_legacy_backup() {
+        let state = State::new();
+        let id = book();
+        let basic = settings(1, 42, 52, 10);
+        save(&state.0, id, basic).unwrap();
+        let old = fs::read(state.record(id)).unwrap();
+        let mut draft = load_draft(&state.0, id, 42, true);
+        assert_eq!(draft.settings, basic);
+        assert!(draft.justified);
+        assert_eq!(fs::read(state.record(id)).unwrap(), old);
+        draft.layout.left = Some(0);
+        draft.layout.bottom = Some(240);
+        draft.layout.bold = true;
+        draft.layout.hyphenate = true;
+        draft.layout.indent = 75;
+        draft.layout.paragraph_gap = 17;
+        save_draft(&state.0, id, draft).unwrap();
+        assert_eq!(fs::metadata(state.record(id)).unwrap().len(), 64);
+        assert_eq!(load_draft(&state.0, id, 42, false), draft);
+        assert_eq!(load(&state.0, id, 42), basic);
+        assert_eq!(load(&state.0, id, 43), legacy(43));
+        draft.layout.top = Some(255);
+        assert!(save_draft(&state.0, id, draft).is_err());
+        fs::write(state.record(id), "torn").unwrap();
+        let restored = load_draft(&state.0, id, 42, false);
+        assert_eq!(restored.settings, basic);
+        assert!(!restored.justified && !restored.layout.bold);
+        draft.layout.top = None;
+        save_draft(&state.0, id, draft).unwrap();
+        draft.settings.style.font_size = 43;
+        save_compact(&state.0, id, draft).unwrap();
+        assert_eq!(load_draft(&state.0, id, 43, false), draft);
     }
 
     #[test]

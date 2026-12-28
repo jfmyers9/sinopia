@@ -10,6 +10,7 @@ use alloc::{format, string::String};
 pub mod bookshelf;
 pub mod labels;
 mod sheet;
+pub mod type_draft;
 mod typography;
 
 /// Round the book estimate while reserving 100% for the actual end.
@@ -139,43 +140,32 @@ struct Aa {
 impl Aa {
     fn adjust(&mut self, mode: Mode<'_>, command: Command) -> bool {
         let right = command == Command::Right;
-        let style = &mut self.draft.style;
-        let before = *style;
-        let step = |value: u16| {
-            if right {
-                value.saturating_add(1)
-            } else {
-                value.saturating_sub(1)
-            }
+        use type_draft::{Bounds, Field, TypeDraft};
+        let Some(&field) = Field::BASIC.get(self.focus) else {
+            return false;
         };
-        match (mode, self.focus) {
-            (_, 0) => {
-                let size = step(style.font_size).max(1);
-                *style = match mode {
-                    Mode::SizeOnly(_) => TextStyle::new(size),
-                    Mode::Full(catalog) => catalog.resized(*style, size),
-                };
-            }
-            (Mode::Full(catalog), 1) => {
-                let count = catalog.font_count();
-                if count <= 1 {
-                    return false;
-                }
-                let font = self.draft.font;
-                self.draft.font = if right {
-                    (font + 1) % count
-                } else if font == 0 {
-                    count - 1
-                } else {
-                    font - 1
-                };
-                return true;
-            }
-            (Mode::Full(_), 2) => style.margin = step(style.margin),
-            (Mode::Full(_), 3) => style.line_gap = step(style.line_gap),
-            _ => return false,
+        if let Mode::Full(catalog) = mode {
+            let mut draft = TypeDraft {
+                settings: self.draft,
+                layout: LayoutOptions::default(),
+                justified: false,
+            };
+            let changed = draft.adjust(field, right, catalog, Bounds::UNBOUNDED);
+            self.draft = draft.settings;
+            return changed;
         }
-        before != *style
+        if field != Field::Size {
+            return false;
+        }
+        let before = self.draft.style;
+        let size = before.font_size;
+        let next = if right {
+            size.saturating_add(1)
+        } else {
+            size.saturating_sub(1).max(1)
+        };
+        self.draft.style = TextStyle::new(next);
+        self.draft.style != before
     }
 }
 
@@ -368,6 +358,10 @@ impl<'a> ReaderScreen<'a> {
         self.menu.is_some()
     }
 
+    pub fn menu_error(&self) -> Option<TextError> {
+        self.menu.as_ref().and_then(|menu| menu.error)
+    }
+
     /// Draft and row index for hosts that map limited physical controls.
     pub fn menu_draft(&self) -> Option<(TypeSettings, usize)> {
         self.menu.as_ref().map(|menu| (menu.draft, menu.focus))
@@ -412,7 +406,6 @@ impl<'a> ReaderScreen<'a> {
         let crate::touch::Gesture::Tap(x, y) = gesture else {
             return None;
         };
-        let menu = self.menu.as_mut()?;
         let fields = match self.mode {
             Mode::SizeOnly(_) => 1,
             Mode::Full(_) => 4,
@@ -422,13 +415,27 @@ impl<'a> ReaderScreen<'a> {
         } else {
             crate::touch::list_row(frame, fields + 2, x, y)?
         };
+        self.type_row(i, usize::from(x) >= frame.width() / 2)
+    }
+
+    /// Hosts with custom geometry route their hit targets through Aa too.
+    pub fn type_row(&mut self, i: usize, right: bool) -> Option<Command> {
+        let menu = self.menu.as_mut()?;
+        let fields = if matches!(self.mode, Mode::Full(_)) {
+            4
+        } else {
+            1
+        };
+        if i > fields + 1 {
+            return None;
+        }
         menu.touch_focus_changed = menu.focus != i;
         menu.focus = i;
         Some(if i == fields + 1 {
             Command::Back
         } else if i == fields {
             Command::Select
-        } else if usize::from(x) < frame.width() / 2 {
+        } else if !right {
             Command::Left
         } else {
             Command::Right
@@ -1124,6 +1131,18 @@ mod tests {
         assert_eq!(screen.reader().page_range(), original);
         assert_eq!(screen.anchor(), anchor);
         assert_eq!(screen.settings(), settings);
+    }
+
+    #[test]
+    fn arrows_on_size_only_actions_leave_the_draft_alone() {
+        let frame = Frame::new(480, 800, 384000).unwrap();
+        let mut screen = open(&frame);
+        screen.handle(Menu, &frame).unwrap();
+        for _ in 0..2 {
+            screen.handle(Down, &frame).unwrap();
+            assert_eq!(screen.handle(Right, &frame), Ok(Change::None));
+            assert_eq!(screen.menu_size(), Some(24));
+        }
     }
 
     #[test]
