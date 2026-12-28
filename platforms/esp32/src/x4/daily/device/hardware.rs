@@ -69,6 +69,32 @@ impl Options {
 }
 
 impl Reader<'_> {
+    pub fn drive_requested(&self) -> bool {
+        self.drive_requested
+    }
+
+    /// Consume the session before the board closes FAT and presents this frame.
+    pub fn into_drive_screen(mut self) -> Result<Frame> {
+        if !self.drive_requested {
+            return Err(io::Error::other("USB drive not requested").into());
+        }
+        self.flush_diagnostics();
+        let mut frame = self.app.frame;
+        frame.clear();
+        let title = Labels::new(sinopia_fonts::SERIF)?;
+        let font = Labels::new(crate::x4::UI_FONT)?;
+        title.line(&mut frame, 43., "USB Drive", 24..456, 350, true);
+        font.line(
+            &mut frame,
+            26.,
+            "Eject on computer to resume",
+            20..460,
+            420,
+            true,
+        );
+        Ok(frame)
+    }
+
     pub(in crate::x4::daily) fn hardware_menu(
         &mut self,
         panel: &mut impl Display<Error = io::Error>,
@@ -88,6 +114,9 @@ impl Reader<'_> {
             Item::Fonts => Page::Fonts,
             _ => return Ok(false),
         })?;
+        if matches!(menu.page, Page::Usb) && host.supports_usb_drive() {
+            menu.add(Item::Drive, "USB Drive")?;
+        }
         menu.populate(self)?;
         self.show(panel, host, View::Device(menu))
     }
@@ -140,7 +169,14 @@ impl Panel {
                     },
                 )?;
             }
-            Page::Usb => self.add(Item::Start, "Start transfer")?,
+            Page::Usb => self.add(
+                Item::Start,
+                if self.rows.is_empty() {
+                    "Start transfer"
+                } else {
+                    "Serial transfer"
+                },
+            )?,
             Page::Storage(_) => self.add(Item::Install, "USB transfer")?,
             Page::SleepScreen => {
                 for sleep in Mode::ALL {
@@ -192,6 +228,7 @@ impl Panel {
     fn center(&self, i: usize) -> usize {
         match self.page {
             Page::Device => (DEVICE_EDGES[i] + DEVICE_EDGES[i + 1]) / 2,
+            Page::Usb if self.rows.len() == 2 && i == 0 => 620,
             Page::Usb | Page::Storage(_) => 724,
             Page::SleepScreen if i == 3 => 724,
             _ => 143 + i * 87,
@@ -269,7 +306,12 @@ impl Panel {
                 fill(frame, 151, 330, 4, 54);
                 fill(frame, 366, 330, 4, 54);
                 fill(frame, 151, 384, 219, 4);
-                title.line(frame, 38., "Fonts & sleep images", 24..456, 477, true);
+                let label = if self.rows.len() == 2 {
+                    "Share entire SD card"
+                } else {
+                    "Fonts & sleep images"
+                };
+                title.line(frame, 38., label, 24..456, 477, true);
                 font.line(frame, 26., "Connect a USB data cable", 24..456, 534, true);
             }
             Page::Storage(Some((total, free))) => {
@@ -336,7 +378,7 @@ impl Panel {
         }
         for (i, (item, value)) in self.rows.iter().enumerate() {
             let y = self.center(i);
-            if matches!(item, Item::Install | Item::Start) {
+            if matches!(item, Item::Install | Item::Drive | Item::Start) {
                 font.line(frame, 30., value, 70..410, y, true);
                 chevron(frame, 433, y, true);
                 invert(frame, 24, 456, y - 36, 72);

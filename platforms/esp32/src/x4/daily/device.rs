@@ -29,6 +29,7 @@ pub(super) enum Item {
     Lookup(bool),
     Device,
     Install,
+    Drive,
     Start,
     Timer,
     SleepScreen,
@@ -514,6 +515,12 @@ impl Reader<'_> {
                     "Could not clear history. Check card."
                 };
                 self.diagnostics_menu(panel, host, Some(note))
+            }
+            Item::Drive => {
+                // Reuse the normal exit checkpoint, including any pending
+                // book saves. A failed checkpoint keeps the reader in control.
+                self.drive_requested = host.supports_usb_drive() && self.sleep(panel, host)?;
+                Ok(false)
             }
             Item::Start => self.install_font(panel, host),
             Item::Install

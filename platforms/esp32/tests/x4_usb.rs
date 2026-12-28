@@ -16,6 +16,7 @@ use std::{fs, io};
 
 #[derive(Default)]
 struct HostPort {
+    drive: bool,
     active: bool,
     closed: usize,
     queued: Vec<u8>,
@@ -52,6 +53,9 @@ impl UsbSerial for HostPort {
 }
 
 impl Host for HostPort {
+    fn supports_usb_drive(&self) -> bool {
+        self.drive
+    }
     fn usb(&mut self) -> Option<&mut dyn UsbSerial> {
         Some(self)
     }
@@ -236,4 +240,79 @@ fn device_choices_survive_restart_without_entering_transfer_mode() {
         "v2 0 12 true cover\n"
     );
     assert_eq!(host.closed, 0);
+}
+
+#[test]
+fn drive_needs_explicit_selection_and_reopens_the_edited_card() {
+    for select in [tap(240, 620), Input::Reader(Event::Button(Button::Middle))] {
+        let card = card::Card::new();
+        let mut host = HostPort {
+            drive: true,
+            ..Default::default()
+        };
+        let mut screen = Panel::default();
+        let mut reader = Reader::open(&card.0, &mut host).unwrap();
+        reader.start(&mut screen).unwrap();
+        for event in [
+            MENU[0],
+            tap(240, 424),
+            tap(240, 230),
+            tap(240, 230),
+            BACK,
+            tap(240, 230),
+        ] {
+            reader.step(&mut screen, event, &mut host).unwrap();
+            assert!(!host.active && !reader.drive_requested());
+        }
+        assert!(!reader.step(&mut screen, select, &mut host).unwrap());
+        assert!(reader.drive_requested());
+        assert!(!reader.step(&mut screen, tap(240, 724), &mut host).unwrap());
+        assert!(!host.active && !reader.usb_active());
+        screen
+            .present(&reader.into_drive_screen().unwrap())
+            .unwrap();
+        fs::write(card.0.join("clock.epub"), card::EPUB).unwrap();
+        let mut after = Reader::open(&card.0, &mut host).unwrap();
+        after.start(&mut screen).unwrap();
+        assert!(!after.drive_requested());
+        // A cold start defers scanning until the user opens Library.
+        after.step(&mut screen, tap(128, 646), &mut host).unwrap();
+        assert_eq!(after.app().session().shelf().unwrap().books().len(), 1);
+    }
+}
+
+#[test]
+fn drive_refuses_a_failed_book_checkpoint_and_preserves_the_saved_page() {
+    for blocked in [true, false] {
+        let card = card::Card::new();
+        fs::write(card.0.join("clock.epub"), card::EPUB).unwrap();
+        let mut host = HostPort {
+            drive: true,
+            ..Default::default()
+        };
+        let mut screen = Panel::default();
+        let mut reader = Reader::open(&card.0, &mut host).unwrap();
+        reader.start(&mut screen).unwrap();
+        for event in [tap(128, 646), tap(120, 180), tap(430, 400)] {
+            reader.step(&mut screen, event, &mut host).unwrap();
+        }
+        assert!(reader.reading());
+        let place = reader.app().session().displayed().unwrap();
+        for event in [Input::Home, MENU[0], tap(240, 424), tap(240, 230)] {
+            reader.step(&mut screen, event, &mut host).unwrap();
+        }
+        if blocked {
+            fs::rename(card.0.join("Sinopia"), card.0.join("original")).unwrap();
+            fs::write(card.0.join("Sinopia"), b"blocked").unwrap();
+        }
+        reader.step(&mut screen, tap(240, 620), &mut host).unwrap();
+        assert_eq!(reader.drive_requested(), !blocked);
+        assert!(!host.active);
+        if !blocked {
+            reader.into_drive_screen().unwrap();
+            let mut after = Reader::open(&card.0, &mut host).unwrap();
+            after.start(&mut screen).unwrap();
+            assert_eq!(after.app().session().displayed(), Some(place));
+        }
+    }
 }

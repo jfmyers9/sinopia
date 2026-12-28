@@ -1,6 +1,36 @@
 # X4 Pro USB transfers
 
-Leave the microSD card in the reader. You need a USB data cable, a Mac
+## USB Drive
+
+On the full X4 Pro build, connect a **trusted computer** with a USB data
+cable. Close any serial monitor. Choose **Home → Settings → Device & USB
+→ USB transfer → USB Drive**. Plugging in the cable alone never shares files.
+
+Sinopia saves your place, closes the filesystem and switches the USB port
+from serial to mass storage. Look under **Locations** in Finder for the
+card's existing volume name. The computer has read and write access to
+the **entire microSD**, including reading history, saved passwords and files
+from other firmware. Internal flash stays private. Keep a backup. Decline
+any request to initialize, erase or format the card.
+
+| Copy to | Files |
+| --- | --- |
+| `/Books/` | DRM-free EPUBs |
+| `/Sinopia/Fonts/` | Standalone TrueType fonts |
+| `/Sinopia/` | [Compatible StarDict files](dictionaries.md#install-on-a-device) named `dictionary.dict`, `dictionary.idx` and `dictionary.ifo`. Use an empty slot and copy the `.ifo` last. |
+
+Wait for the copy to finish and **eject the volume in Finder** before
+unplugging. Sinopia restarts after the computer sends the eject command.
+The serial port is unavailable while sharing. Power and touch do not
+interrupt the computer's access. With no host configuration, the reader
+restarts after one minute. Once connected it waits for eject indefinitely.
+If the computer has ejected the disk but the reader remains on USB Drive,
+unplug and press Reset. Never reset during a transfer.
+
+## Serial transfer
+
+Use **Serial transfer** (called **Start transfer** on earlier builds) for
+the guided font and sleep image installers. You need a USB data cable, a Mac
 or Linux computer and the [full X4 Pro firmware](../platforms/esp32/README.md#physical-x4-pro)
 from round 37 or later. The round 36 app cannot receive files. This flow
 has installed Bookerly Regular and Literata Regular on a physical X4 Pro.
@@ -84,7 +114,7 @@ can be up to 4 MiB, 4096 pixels per side and 8,388,608 pixels in total.
 1. Build the default desktop command with
    `cargo build --locked -p sinopia --bin sinopia`.
 2. Close the serial monitor. Connect the USB data cable and open
-   **Home → Settings → Device & USB → Sleep screen → USB transfer → Start transfer**.
+   **Home → Settings → Device & USB → Sleep screen → USB transfer → Serial transfer**.
 3. At **Waiting for file**, run the following with your actual image path.
 
    ```sh
@@ -104,7 +134,7 @@ is unavailable. Neither the source photo nor its metadata is sent.
 1. Build the desktop command from the repository root before opening the
    transfer screen. Run `cargo build --locked -p sinopia --bin sinopia`.
 2. Close any serial monitor, connect the reader to a trusted computer and
-   choose **Home → Settings → Device & USB → USB transfer → Start transfer**.
+   choose **Home → Settings → Device & USB → USB transfer → Serial transfer**.
    **Reading defaults → Install via USB** also works from round 37.
 3. When **Waiting for file** or **Waiting for font** appears, run the following within two minutes.
    Use the actual path to a standalone TrueType font you have permission to use.

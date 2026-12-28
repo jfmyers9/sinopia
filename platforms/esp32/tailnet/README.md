@@ -31,8 +31,18 @@ temporary storage and runs QEMU with its network adapter disabled.
 
 From the same environment with the Rust ESP toolchain and cached
 firmware dependencies, build the reader separately from the repository root.
+The full X4 Pro build also needs a clean [TinyUSB 0.19.0 checkout](https://github.com/hathach/tinyusb/tree/331c263400dd5ccf77264cab1fa6bbd9f374b44e)
+for USB Drive. Fetch it once. The builder verifies the revision and stages the
+sources offline. The network-only QEMU probe skips this dependency.
+The current USB identifiers are for local development. Allocate production
+identifiers before distributing devices.
 
 ```sh
+export TINYUSB_SOURCE="$PWD/target/x4-tinyusb"
+git clone --depth 1 --branch 0.19.0 https://github.com/hathach/tinyusb.git "$TINYUSB_SOURCE"
+cc -std=c11 -Wall -Wextra -Werror -Iplatforms/esp32/drive -I"$TINYUSB_SOURCE/src" \
+  platforms/esp32/drive/medium.c platforms/esp32/drive/test_medium.c -o target/test-medium
+target/test-medium
 python3 -B platforms/esp32/tailnet/build.py
 cargo test --locked --offline --manifest-path platforms/esp32/firmware/Cargo.toml --features x4-tailnet --bin sinopia-s3
 ```

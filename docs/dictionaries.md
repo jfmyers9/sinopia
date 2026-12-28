@@ -42,7 +42,9 @@ Reloading the page clears the dictionaries.
 
 ## Install on a device
 
-Close the reader and keep the source and destination stable. Use an
+On the X4 Pro, choose [USB Drive](usb.md#usb-drive) to mount the card
+without removing it. On other devices close the reader first. Keep the
+source and destination stable. Use an
 existing state folder, such as `Sinopia` at the root of a mounted
 [SD card](../platforms/esp32/README.md#reading-tools) or the state path
 passed to the [Kindle simulator](../platforms/kindle/README.md). This

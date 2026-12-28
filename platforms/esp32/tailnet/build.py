@@ -37,7 +37,21 @@ def isolate_identity(dest):
     clock.write_text(text.replace(ns, '#define WG_TS_NVS_NAMESPACE     "sinopia_ts"'))
 
 
-def stage(source, tmp):
+def stage_drive(tmp):
+    source = Path(os.environ.get("TINYUSB_SOURCE", HERE.parents[2] / "target/x4-tinyusb")).resolve()
+    git = ["git", "-C", source]
+    if (not source.is_dir() or
+            subprocess.check_output(git + ["rev-parse", "HEAD"], text=True).strip()
+            != "331c263400dd5ccf77264cab1fa6bbd9f374b44e"
+            or subprocess.check_output(git + ["status", "--porcelain", "--ignored", "--", "src"])):
+        raise SystemExit("Set TINYUSB_SOURCE to a clean TinyUSB 0.19.0 checkout")
+    dest = tmp / "sinopia_drive"
+    shutil.copytree(HERE.parent / "drive", dest)
+    shutil.copytree(source / "src", dest / "src")
+    return dest
+
+
+def stage(source, tmp, *, drive=False):
     git = ["git", "-C", source]
     component = "components/microlink"
     if (subprocess.check_output(git + ["rev-parse", "HEAD"], text=True).strip()
@@ -75,6 +89,8 @@ def stage(source, tmp):
 """).replace(enqueue, "        if (peer != chosen) continue;\n" + enqueue))
     metadata = tmp / "components.toml"
     dirs = [str(dest), str(HERE / "native")]
+    if drive:
+        dirs.append(str(stage_drive(tmp)))
     metadata.write_text("[[extra_components]]\ncomponent_dirs = " + json.dumps(dirs) + "\n")
     defaults = tmp / "sdkconfig.defaults"
     config = (FIRMWARE / "sdkconfig.defaults").read_text() + "\n" + (HERE / "sdkconfig.defaults").read_text()
@@ -128,7 +144,7 @@ def check_cover_frames(elf):
 
 def main():
     with tempfile.TemporaryDirectory(prefix="sinopia-idf-") as directory:
-        env = stage(Path(os.environ["ML_SOURCE"]).resolve(), Path(directory))
+        env = stage(Path(os.environ["ML_SOURCE"]).resolve(), Path(directory), drive=True)
         subprocess.run(["cargo", "+esp", "build", "--release", "--locked", "--offline",
                         "--features", "x4-tailnet"], cwd=FIRMWARE, env=env, check=True)
         check_cover_stack(Path(env["CARGO_TARGET_DIR"]) / "xtensa-esp32s3-espidf/release/sinopia-s3")
