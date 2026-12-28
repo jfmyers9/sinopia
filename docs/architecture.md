@@ -37,6 +37,18 @@ and byte ranges live in core. The reader keeps a fixed trail of 32 jumps.
 Desktop emits a Jump and saves only after a successful change of passage.
 Closing the panel then resumes the reading clock.
 
+The [saved passage filters](../crates/sinopia-device/src/annotations/list.rs)
+borrow the ordered annotation store or the desktop notebook. Each filtered
+row carries its original store index. A bookmark and a highlight can share
+an anchor. Editing, opening and removal all resolve the same row. The
+[common scenario](../tests/conformance/passages.rs) exercises that distinction
+on all three readers. Counts and page selection scan at most 32 device
+records or 4,096 desktop entries per pass. There is no second index or
+copy of the excerpts. Each action completes in memory before the next input.
+Desktop retains private notes, colors and full quotes in the notebook.
+Both touch readers convert page-relative selection endpoints to checked
+chapter offsets together before saving.
+
 The Desktop window also enables the existing optional `tempfile`
 dependency for offline EPUB delivery. It stages one file beside its
 destination, verifies the copy and publishes without replacing an

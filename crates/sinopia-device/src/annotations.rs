@@ -1,6 +1,8 @@
 //! Bookmarks and highlights for a single book. One writer per state root.
 //! Coordinates are in normalized chapter text. The host with the open book
 //! checks chapter membership and source character boundaries when navigating.
+mod list;
+pub use list::{Filter, bookmark, highlight};
 mod record;
 mod store;
 #[cfg(test)]
