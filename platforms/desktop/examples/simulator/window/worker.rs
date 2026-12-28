@@ -134,6 +134,7 @@ pub(super) fn start(
         ack,
         closing: closing.clone(),
     };
+    let trace_input = std::env::var_os("SINOPIA_SIMULATOR_TRACE_INPUT").is_some();
     let worker = thread::Builder::new()
         .name("simulator".into())
         .spawn(move || {
@@ -146,6 +147,9 @@ pub(super) fn start(
                 // Odd only while waiting. Retire the ticket before the
                 // single producer can observe an empty queue again.
                 request.fetch_add(1, Ordering::Release);
+                if trace_input {
+                    eprintln!("Simulator input ready");
+                }
                 let key = input.recv().ok();
                 request.fetch_add(1, Ordering::Release);
                 let key = key?;
