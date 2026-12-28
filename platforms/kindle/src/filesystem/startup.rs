@@ -3,7 +3,7 @@ use super::{Host, Library, SHELF};
 use alloc::rc::Rc;
 use sinopia_core::{
     EpubError, Frame, ProgressStore, Publication, ReadingPosition,
-    controls::{ReaderScreen, TypeSettings},
+    controls::{ReaderScreen, type_draft::TypeDraft},
 };
 use sinopia_device::typography::{self, Fonts};
 use sinopia_reader::{
@@ -62,7 +62,12 @@ impl Startup<'_> {
         };
         let saved = library.host.load(id)?;
         let size = library.host.load_size(id)?.unwrap_or(self.default_size);
-        let settings = typography::load(library.tools.root(), id, size);
+        let settings = typography::load_draft(
+            library.tools.root(),
+            id,
+            size,
+            library.ui.as_ref().is_some_and(|ui| ui.prefs.justified),
+        );
         Ok(core::iter::once(first)
             .chain(copies)
             .find_map(|(book, path)| {
@@ -82,13 +87,28 @@ impl Startup<'_> {
         &'a self,
         book: Rc<Publication<'a>>,
         frame: &Frame,
-        settings: TypeSettings,
+        settings: TypeDraft,
         saved: Option<ReadingPosition>,
         inset: u16,
     ) -> Result<ReaderScreen<'a>, EpubError> {
         let open = |index| {
-            self.fonts
-                .open_with_inset(&book, index, frame, settings, self.default_size, inset)
+            let mut screen = self.fonts.open_with_inset(
+                &book,
+                index,
+                frame,
+                settings.settings,
+                self.default_size,
+                inset,
+            )?;
+            if screen.settings() == settings.settings {
+                // A layout from a larger panel may no longer fit. Preserve
+                // the basic reader in that case, but propagate I/O failures.
+                match screen.apply_layout(settings.settings, settings.layout, settings.justified) {
+                    Ok(_) | Err(EpubError::Layout(_)) => (),
+                    Err(error) => return Err(error),
+                }
+            }
+            Ok(screen)
         };
         // Do not decode unrelated chapters on resume. A stale byte falls
         // back to the beginning, but a decode error rejects this copy.

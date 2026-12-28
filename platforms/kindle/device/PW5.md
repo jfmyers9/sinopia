@@ -45,8 +45,16 @@ justify text, hide the toolbar or change the library view.
   current chapter and the percentage is for the book.
 * Tap **Highlight**, tap the first and last words on the page, then **Save**.
   Tap **Saved** or swipe up to add a bookmark or revisit a passage. Hold a
-  saved entry for removal. Use **Aa** to preview and apply changes to size,
-  face, margins and line spacing.
+  saved entry for removal.
+* Tap **Aa** to edit this book. **Text** controls the face, size, weight,
+  line gap, common margin and alignment. **Layout** controls the four edges,
+  paragraph gap, first-line indent and hyphenation. An **Auto** edge follows
+  the common margin. Step back to the common value to restore **Auto**.
+* The excerpt updates as you edit. Tap **Full preview** to hide the controls
+  and tap the page to return. **Revert** restores the values you opened with.
+  **Cancel** discards the draft. **Apply** saves this book’s settings after
+  the page displays. Its alignment then takes precedence over the default
+  chosen in Settings.
 
 Tap **Exit** from a shelf screen to close Sinopia.
 **Swipe down from the top edge** to go back. Start in the top tenth

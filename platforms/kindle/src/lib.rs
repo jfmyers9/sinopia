@@ -15,6 +15,8 @@ mod notes;
 mod passages;
 #[cfg(feature = "filesystem")]
 mod tools;
+#[cfg(feature = "filesystem")]
+mod typography;
 
 use alloc::rc::Rc;
 use core::fmt;
@@ -195,6 +197,15 @@ impl<H: Host> Context<'_, H> {
             return orbit.draw(frame);
         }
         #[cfg(feature = "filesystem")]
+        if let Some(editor) = self
+            .library
+            .as_ref()
+            .and_then(|lib| lib.tools.active.as_ref())
+            .and_then(|a| a.typography.as_ref())
+        {
+            return editor.draw(screen, frame);
+        }
+        #[cfg(feature = "filesystem")]
         if let Some(library) = &self.library
             && library.tools.passages.draw(screen, frame, font)?
         {
@@ -324,9 +335,6 @@ impl Profile {
         let id = screen.reader().book_id();
         #[cfg(feature = "filesystem")]
         if let Some(library) = &mut context.library {
-            if let Some(p) = library.tools.prefs {
-                screen.set_justified(p.justified);
-            }
             library.tools.passages = passages::Passages::load(library.tools.root(), &mut screen);
         }
         context.present(&mut screen, frame, font, display)?;
@@ -357,7 +365,7 @@ impl Profile {
                         .map_err(Error::Store)?;
                     #[cfg(feature = "filesystem")]
                     if let Some(library) = &context.library {
-                        (library.save_typography)(library.tools.root(), id, screen.settings())
+                        (library.save_typography)(library.tools.root(), id, screen.type_draft())
                             .map_err(Error::Store)?;
                     }
                 }

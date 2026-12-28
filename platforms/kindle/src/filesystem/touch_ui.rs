@@ -660,7 +660,7 @@ impl Ui {
         for (i, (name, value)) in [
             ("Edge taps", zones),
             (
-                "Alignment",
+                "Default alignment",
                 if p.justified {
                     "Justified"
                 } else {

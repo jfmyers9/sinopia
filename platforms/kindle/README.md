@@ -267,7 +267,14 @@ device power. The verifier uses a multi-page EPUB, interrupts a history
 rotation, and checks the passage, typography, pixels and turn count in
 fresh processes on both profiles.
 
-While reading, `menu` or `select` opens Aa. Use `up` and `down`
+In the touch UI, **Aa** opens [Text and Layout](device/PW5.md#read-and-exit).
+The editor borrows up to 2 KiB of visible text for the preview and draws into
+the existing Gray8 frame. It does not reopen the EPUB. The full preview shows
+the excerpt with the draft margins. Tap anywhere to return to editing.
+Applying creates a per-book version 2 record using the X4 packed fields.
+Older size and version 1 records are read without migration until Apply.
+
+In the button simulator, `menu` or `select` opens Aa. Use `up` and `down`
 to move between Size, Font, Margins, Line gap, Apply and Cancel. Use
 `left` and `right` to adjust a field. `select` on a field or Apply commits
 the draft. `back` or selecting Cancel discards it. For example,

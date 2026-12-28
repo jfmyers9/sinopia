@@ -7,7 +7,7 @@ use super::{Context, End, Error, Event, Host, Profile, tools::ReadingTools};
 use alloc::{boxed::Box, format, string::ToString};
 use sinopia_core::{
     BookId, Display, EpubError, Frame, Input, ProgressStore, ReadingPosition, TextError,
-    controls::{Cause, Change, Command, LibraryRow, TypeSettings, draw_library},
+    controls::{Cause, Change, Command, LibraryRow, draw_library, type_draft::TypeDraft},
     touch::{self, Direction, Gesture},
 };
 use sinopia_device::{shelf::Actions, typography};
@@ -72,7 +72,7 @@ impl Host for FileHost {
 pub(super) struct LibraryContext<'a, E> {
     pub tools: &'a mut ReadingTools,
     pub shelf: &'a EpubShelf<5>,
-    pub save_typography: fn(&Path, BookId, TypeSettings) -> Result<(), E>,
+    pub save_typography: fn(&Path, BookId, TypeDraft) -> Result<(), E>,
 }
 
 /// Optional host keyboard hints. These labels do not register input handlers.
@@ -404,7 +404,11 @@ impl Library {
                         library: Some(LibraryContext {
                             tools: &mut self.tools,
                             shelf: &self.shelf,
-                            save_typography: typography::save,
+                            save_typography: if self.ui.is_some() {
+                                typography::save_draft
+                            } else {
+                                typography::save_compact
+                            },
                         }),
                     },
                     &mut inputs,

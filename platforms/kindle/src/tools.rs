@@ -26,6 +26,7 @@ pub(crate) struct Active {
     anchor: ReadingPosition,
     pub tools: Tools,
     pub notes: Navigation,
+    pub typography: Option<crate::typography::Editor>,
     policy: Session,
 }
 
@@ -68,6 +69,7 @@ impl ReadingTools {
                 // A reviewed restore could have changed progress on the shelf.
                 active.anchor = anchor;
                 active.notes = Navigation::default();
+                active.typography = None;
                 self.visibility(false);
                 return;
             }
@@ -81,6 +83,7 @@ impl ReadingTools {
                 anchor,
                 tools,
                 notes: Navigation::default(),
+                typography: None,
                 policy: Session::default(),
             });
         }
@@ -179,6 +182,13 @@ impl Active {
             mut orbit,
         } = panels;
         let before = screen.anchor();
+        if let Some(editor) = &mut self.typography {
+            let change = editor.input(input, screen, frame);
+            if matches!(change, Change::Closed | Change::Reflow) {
+                self.typography = None
+            }
+            return Ok(self.transition(change, false));
+        }
         #[cfg(feature = "bookorbit")]
         let anchor = sinopia_kosync::manual::Anchor {
             book: self.book,
@@ -257,6 +267,12 @@ impl Active {
                 }
                 _ => Change::None,
             },
+            Some(Event::Command(Command::Menu | Command::Select))
+                if prefs.is_some() && !screen.menu_open() =>
+            {
+                self.typography = Some(crate::typography::Editor::new(screen.type_draft()));
+                Change::Opened
+            }
             Some(Event::Command(Command::Up)) if !screen.menu_open() => {
                 #[cfg(feature = "bookorbit")]
                 if orbit.is_some() {
@@ -346,6 +362,7 @@ fn lookup_and_panel_gestures_keep_the_original_coordinates() {
         anchor: reader.position(),
         tools: Tools::new(None),
         notes: Navigation::default(),
+        typography: None,
         policy: Session::default(),
     };
     let mut screen = ReaderScreen::new(reader, SERIF, 24);

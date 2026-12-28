@@ -452,3 +452,111 @@ fn bookorbit_overlay_suspends_and_resumes_without_a_turn_or_connection() {
             .is_none()
     );
 }
+
+#[test]
+fn touch_typography_keeps_the_passage_and_saves_only_a_presented_layout() {
+    use Cause::{Close, Hidden, Open, Reflow, Resume, Shown, Suspend, Turn};
+    use Event::{Sleep, Touch, Wake};
+    let tap = |x, y| Touch(Tap(x, y));
+    for fail_at in [13, 0] {
+        let dir = Directory::new();
+        fs::write(dir.0.join("log.epub"), lighthouse_log(40)).unwrap();
+        let (mut library, limits) = paperwhite(&dir);
+        let id = library.shelf().selected().unwrap().id.unwrap();
+        let trace = observe(&mut library);
+        let mut panel = Panel {
+            fail_at,
+            ..Panel::default()
+        };
+        let open = tap(600, 250);
+        let result = library.run_inputs(
+            PW5,
+            FONT,
+            &limits,
+            &mut panel,
+            [
+                open,
+                Touch(Swipe(Direction::Left)),
+                tap(290, 1590),
+                tap(1090, 813),
+                tap(940, 970),
+                tap(992, 1405), // larger, bold, justified
+                tap(900, 534),
+                tap(1090, 660), // Layout, left +1
+                tap(1000, 60),
+                Sleep,
+                tap(600, 800),
+                Wake,
+                tap(600, 800), // full preview
+                tap(1000, 1560),
+            ],
+        );
+        assert_eq!(panel.frames.len(), if fail_at == 0 { 13 } else { 12 });
+        assert!(panel.frames[9] == panel.frames[10] && panel.frames[8] == panel.frames[11]);
+        let events = trace.borrow();
+        let anchor = events[1].1;
+        assert!(anchor.byte_offset > 0 && events[1..].iter().all(|e| e.1 == anchor));
+        let store = FileHost::new(&dir.state());
+        assert_eq!(store.load(id).unwrap(), Some(anchor));
+        let mut causes = vec![Open, Turn, Hidden, Suspend, Resume];
+        if fail_at != 0 {
+            assert!(matches!(result, Err(Error::Display(_))));
+            assert_eq!(store.load_size(id).unwrap(), None);
+            assert!(!dir.state().join("typography").exists());
+        } else {
+            assert_eq!(result.unwrap(), Some(anchor));
+            causes.extend([Reflow, Shown]);
+            assert_eq!(store.load_size(id).unwrap(), Some(43));
+            let draft = sinopia_device::typography::load_draft(&dir.state(), id, 43, false);
+            assert!(draft.layout.bold && draft.justified);
+            assert_eq!(draft.layout.left, Some(54));
+            let (mut fresh, limits) = paperwhite(&dir);
+            let mut reboot = Panel::default();
+            assert_eq!(
+                fresh
+                    .run_inputs(PW5, FONT, &limits, &mut reboot, [open])
+                    .unwrap(),
+                Some(anchor)
+            );
+            assert!(reboot.frames[1] == panel.frames[12]);
+        }
+        causes.push(Close);
+        assert_eq!(events.iter().map(|e| e.2).collect::<Vec<_>>(), causes);
+    }
+}
+
+#[test]
+fn touch_typography_selection_revert_and_cancel_leave_no_record() {
+    let dir = Directory::new();
+    fs::write(dir.0.join("story.epub"), EPUB).unwrap();
+    let (mut library, limits) = paperwhite(&dir);
+    let trace = observe(&mut library);
+    let tap = |x, y| Event::Touch(Tap(x, y));
+    let mut panel = Panel::default();
+    library
+        .run_inputs(
+            PW5,
+            FONT,
+            &limits,
+            &mut panel,
+            [
+                tap(600, 250),
+                tap(290, 1590),
+                tap(657, 660), // selected Serif
+                tap(1000, 660),
+                tap(1000, 660), // Sans twice
+                tap(530, 1560), // Revert
+                tap(1090, 813),
+                tap(120, 1560), // Size and Cancel
+            ],
+        )
+        .unwrap();
+    assert_eq!(panel.frames.len(), 7);
+    assert!(panel.frames[2] != panel.frames[3] && panel.frames[2] == panel.frames[4]);
+    assert!(panel.frames[1] == panel.frames[6]);
+    assert_eq!(
+        trace.borrow().iter().map(|e| e.2).collect::<Vec<_>>(),
+        [Cause::Open, Cause::Hidden, Cause::Shown, Cause::Close]
+    );
+    assert!(!dir.state().join("typography").exists());
+}
