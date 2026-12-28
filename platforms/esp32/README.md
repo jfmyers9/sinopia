@@ -425,7 +425,11 @@ display accepts it and leaves the page-turn count alone.
 
 **Reading defaults.** Choose **Home → Settings → Reading defaults** for
 the page mode, font, size, margins, line gap and left or justified alignment.
-The sample changes as you edit. Choose **Preview** for a full page.
+The sample changes as you edit. **Preview** uses a sample for defaults and
+the current passage for a book. Tap **−** or **+** or use the page keys
+to adjust size in the preview. **Back** returns to the draft. With buttons,
+cycle past the advanced reset to **Preview**, then hold Next to open it.
+Hold Next again to return.
 **Book page** shows the footer by default. **Quiet page** hides it and
 extends your usual tap zones to the bottom edge. Both modes keep the
 same line breaks and reserve room for the highlight controls. In Quiet page, tap the center to see the current chapter and percentage.

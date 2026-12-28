@@ -4,7 +4,8 @@ use super::{
 };
 use crate::x4::menu::draw::{arrow, fill, invert, outline, sheet};
 use alloc::format;
-use sinopia_core::{Frame, PixelFormat, TextReader, View, controls::bookshelf::Labels};
+use sinopia_core::controls::type_draft::{Field::*, Value};
+use sinopia_core::{Frame, PixelFormat, controls::bookshelf::Labels};
 use std::io;
 
 struct Page<'a> {
@@ -51,18 +52,20 @@ impl Page<'_> {
     }
 }
 
-const SAMPLE: &str = "The mist lifted over the bay. A single boat crossed the water, leaving a narrow trail of silver in its wake.\n\nFrom the far shore came the sound of a bell. A gull wheeled above the mast and turned toward the open sea.";
-
 impl Editor {
     // The preview is independent of the suspended publication and never commits
     // typography or progress. A short strip uses the same font and horizontal
     // metrics. The full preview uses the complete draft.
-    fn sample(&self, frame: &mut Frame, catalog: &dyn TypeCatalog, strip: bool) -> bool {
-        let mut style = self.draft.settings.style;
-        let mut layout = self.draft.layout;
-        let Some(font) = catalog.font_bytes(self.draft.settings.font) else {
-            return false;
-        };
+    fn sample(
+        &self,
+        frame: &mut Frame,
+        catalog: &dyn TypeCatalog,
+        strip: bool,
+        passage: &str,
+    ) -> bool {
+        let mut draft = self.draft.typography();
+        let style = &mut draft.settings.style;
+        let layout = &mut draft.layout;
         if strip {
             layout.left = Some(layout.left.unwrap_or(style.margin).max(24));
             layout.right = Some(layout.right.unwrap_or(style.margin).max(24));
@@ -70,32 +73,46 @@ impl Editor {
             layout.bottom = Some(0);
             style.margin = 0;
             style.line_gap = 96; // Only a single sample line fits above the controls.
+        } else {
+            layout.bottom = Some(layout.bottom.unwrap_or(style.margin).max(98));
         }
-        let Ok(reader) = TextReader::new(SAMPLE, font, frame, style) else {
-            return false;
-        };
-        let Ok(mut reader) = reader.with_layout(layout) else {
-            return false;
-        };
-        reader.set_justified(self.draft.justified);
-        reader.render(frame);
-        true
+        draft.preview(frame, catalog, passage)
     }
 
+    #[cfg(test)]
     pub(crate) fn draw(&self, frame: &mut Frame, catalog: &dyn TypeCatalog) -> io::Result<()> {
+        self.draw_with_passage(frame, catalog, "")
+    }
+
+    pub(crate) fn draw_with_passage(
+        &self,
+        frame: &mut Frame,
+        catalog: &dyn TypeCatalog,
+        passage: &str,
+    ) -> io::Result<()> {
         sheet(frame, None, 0)?;
         let serif = Labels::new(sinopia_fonts::SERIF).map_err(io::Error::other)?;
         let sans = Labels::new(sinopia_fonts::SANS).map_err(io::Error::other)?;
         let mut page = Page { frame, sans };
         if self.preview {
-            if !self.sample(page.frame, catalog, false) {
+            if !self.sample(page.frame, catalog, false, passage) {
                 page.sans
                     .line(page.frame, 26., "Preview unavailable", 24..456, 360, true);
             }
             for row in page.frame.rows_mut().skip(702) {
                 row.fill(255)
             }
-            page.button(Rect(24, 712, 432, 72), "Back", true);
+            page.button(super::SMALLER, "−", false);
+            page.button(super::LARGER, "+", false);
+            page.sans.line(
+                page.frame,
+                25.,
+                &format!("{} px", self.draft.settings.style.font_size),
+                90..182,
+                748,
+                true,
+            );
+            page.button(Rect(264, 712, 192, 72), "Back", true);
             return Ok(());
         }
         if let Some(index) = self.picker {
@@ -139,7 +156,7 @@ impl Editor {
             "Reading defaults"
         };
         serif.line(page.frame, 38., title, 24..322, 38, false);
-        page.button(PREVIEW, "Preview", false);
+        page.button(PREVIEW, "Preview", self.focus == ShowPreview);
         if !advanced {
             if self.book {
                 page.sans
@@ -147,7 +164,7 @@ impl Editor {
             } else {
                 let mut strip = Frame::with_format(480, 96, PixelFormat::Mono1, 5760)
                     .map_err(io::Error::other)?;
-                if self.sample(&mut strip, catalog, true) {
+                if self.sample(&mut strip, catalog, true, "") {
                     let rows = strip.pixels().chunks_exact(strip.stride());
                     let ink = |row: &[u8]| row.iter().any(|&b| b != 255);
                     if let Some(start) = rows.clone().position(ink) {
@@ -166,10 +183,7 @@ impl Editor {
                 }
             }
         }
-        let settings = self.draft.settings;
-        let style = settings.style;
-        let layout = self.draft.layout;
-        let edge = |v: Option<u16>| v.map_or_else(|| "Auto".into(), |n| format!("{n} px"));
+        let draft = self.draft.typography();
         let extra = [(QuickWeight, 288), (PageMode, MODE)];
         for &(field, y) in self
             .rows()
@@ -177,27 +191,32 @@ impl Editor {
             .chain(if advanced { &[][..] } else { &extra })
         {
             fill(page.frame, Rect(24, y - 32, 432, 1));
-            let label = match field {
+            let setting = match field {
+                Type(setting) => setting,
+                QuickWeight => Weight,
+                PageMode => {
+                    page.name(y, "Page", self.focus == field);
+                    page.pair(y, "Book page", "Quiet page", self.draft.quiet);
+                    continue;
+                }
+                Secondary | ClearLayout | ShowPreview => unreachable!(),
+            };
+            let label = match setting {
                 Size => "Size",
                 Face => "Font",
-                Gap => "Line gap",
-                Margin => "Margins",
-                Alignment => "Alignment",
-                PageMode => "Page",
                 Left => "Left",
                 Right => "Right",
                 Top => "Top",
                 Bottom => "Bottom",
                 Indent => "Indent",
                 ParagraphGap => "Para gap",
-                QuickWeight | Weight => "Weight",
                 Hyphens => "Hyphens",
-                Secondary | ClearLayout => unreachable!(),
+                _ => setting.label(),
             };
             page.name(y, label, self.focus == field);
-            let value = match field {
-                Face => {
-                    let name = catalog.font_name(settings.font);
+            let value = match draft.value(setting) {
+                Value::Font(index) => {
+                    let name = catalog.font_name(index);
                     page.sans.line(
                         page.frame,
                         25.,
@@ -209,32 +228,12 @@ impl Editor {
                     arrow(page.frame, 436, y, true);
                     continue;
                 }
-                Alignment => {
-                    page.pair(y, "Left", "Justified", self.draft.justified);
+                Value::Choice(off, on, active) => {
+                    page.pair(y, off, on, active);
                     continue;
                 }
-                PageMode => {
-                    page.pair(y, "Book page", "Quiet page", self.draft.quiet);
-                    continue;
-                }
-                Weight | QuickWeight => {
-                    page.pair(y, "Regular", "Bold", layout.bold);
-                    continue;
-                }
-                Hyphens => {
-                    page.pair(y, "Off", "On", layout.hyphenate);
-                    continue;
-                }
-                Size => format!("{} px", style.font_size),
-                Margin => format!("{} px", style.margin),
-                Gap => format!("{} px", style.line_gap),
-                Left => edge(layout.left),
-                Right => edge(layout.right),
-                Top => edge(layout.top),
-                Bottom => edge(layout.bottom),
-                ParagraphGap => format!("{} px", layout.paragraph_gap),
-                Indent => format!("{} px", layout.indent),
-                Secondary | ClearLayout => unreachable!(),
+                Value::Pixels(px) => format!("{px} px"),
+                Value::Inherited(_) => "Auto".into(),
             };
             let [minus, plus] = steps(y);
             page.button(minus, "−", false);

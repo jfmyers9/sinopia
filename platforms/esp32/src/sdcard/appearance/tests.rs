@@ -698,3 +698,47 @@ fn picker_pages_through_installed_fonts_and_back_discards_highlight() {
     }
     assert_eq!(editor.draft, sample(9));
 }
+
+#[test]
+fn preview_borrows_the_passage_and_page_keys_adjust_without_changing_focus() {
+    let mut frame = Frame::with_format(480, 800, PixelFormat::Mono1, 48000).unwrap();
+    let mut editor = Editor::new(sample(0), true);
+    let fonts = Fonts(FONT);
+    let passage = "An unfamiliar harbour. ".repeat(128);
+    editor.input(tap(240, 608), &fonts);
+    let before = editor.draft;
+    editor.input(tap(380, 38), &fonts);
+    let used = allocation_counter::measure(|| {
+        editor
+            .draw_with_passage(&mut frame, &fonts, &passage)
+            .unwrap()
+    });
+    // Existing frame, font, stack and borrowed page excluded.
+    assert!(used.bytes_max < 16 * 1024, "{used:?}");
+    assert_eq!(used.bytes_current, 0);
+    let checksum_before = checksum(&frame);
+    editor.draw(&mut frame, &fonts).unwrap();
+    assert_ne!(checksum_before, checksum(&frame));
+    assert_eq!(
+        editor.input(Event::Button(Button::Page(Input::Next)), &fonts),
+        Action::Redraw
+    );
+    assert_eq!(
+        editor.draft.settings.style.font_size,
+        before.settings.style.font_size + 1
+    );
+    editor.input(tap(55, 746), &fonts);
+    assert_eq!(editor.draft, before);
+    editor.input(Event::Button(Button::Middle), &fonts);
+    assert!(editor.advanced() && !editor.preview);
+    for _ in 0..=ADVANCED.len() {
+        editor.input(Event::Button(Button::Tools), &fonts);
+    }
+    assert!(editor.focus == ShowPreview);
+    editor.input(Event::Button(Button::Middle), &fonts);
+    assert!(editor.preview);
+    editor.input(Event::Button(Button::HoldMiddle), &fonts);
+    assert!(!editor.preview);
+    editor.input(Event::Button(Button::Tools), &fonts);
+    assert!(editor.focus == Type(Size));
+}
