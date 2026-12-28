@@ -65,6 +65,8 @@ pub struct Session<'a> {
     history: Option<Box<sinopia_reader::history::History>>,
     note: Option<Box<sinopia_reader::notes::Panel>>,
     tools: Tools,
+    #[cfg(feature = "catalog")]
+    pub(crate) time_log: crate::x4::time_log::Recorder,
     displayed: Option<ReadingPosition>,
     screen: ReaderScreen<'static>,
     path: Option<PathBuf>,
@@ -168,6 +170,8 @@ impl<'a> Session<'a> {
             history: None,
             note: None,
             tools: Tools::new(None),
+            #[cfg(feature = "catalog")]
+            time_log: Default::default(),
             displayed: None,
             screen,
             path: None,
@@ -228,6 +232,8 @@ impl<'a> Session<'a> {
             history: None,
             note: None,
             tools: card_tools(card.root),
+            #[cfg(feature = "catalog")]
+            time_log: Default::default(),
             displayed: None,
             screen: book.screen,
             path: Some(path),
