@@ -690,6 +690,13 @@ The progress folder holds private records in `notebook-v1` and the
 device-compatible exchange list in `annotations`. Highlights follow the
 passage through font changes and reopening.
 
+Press **A** for basic typography or **L** for advanced layout. The desktop
+window previews the current passage beside the controls in a wide window and
+above them at the initial portrait size. Small windows keep the compact menu.
+Use the mouse or arrow keys to adjust the draft. The preview uses a short
+plain-text excerpt, so illustrations and publisher styling can differ on the
+actual page.
+
 In **Advanced Typography**, choose **Defaults** or **This book** on the
 first row. Adjust each margin, paragraph gap, indent, weight, alignment
 and hyphenation. Applying **This book** also saves its current Aa settings.

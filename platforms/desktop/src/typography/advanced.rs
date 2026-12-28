@@ -1,14 +1,29 @@
 //! A draft stays local to this overlay until Apply. Settings in this view
 //! are in logical pixels, even when the reader is on a Retina display.
-use super::{Layout, Typography};
+use super::{
+    Layout, Typography,
+    inspector::{Inspector, Panel},
+};
 use crate::DEFAULT_FONT;
+use sinopia_core::controls::type_draft::{Bounds, Field, Field::*, TypeDraft, Value};
 use sinopia_core::{
-    Frame,
+    Frame, View,
     controls::{Change, Command, ReaderScreen, labels, move_focus},
     touch::Gesture,
 };
 
-const RESET: usize = 10;
+const FIELDS: [Field; 9] = [
+    Left,
+    Right,
+    Top,
+    Bottom,
+    ParagraphGap,
+    Indent,
+    Weight,
+    Alignment,
+    Hyphens,
+];
+const RESET: usize = FIELDS.len() + 1;
 const APPLY: usize = 11;
 const CANCEL: usize = 12;
 const ROWS: usize = CANCEL + 1;
@@ -27,7 +42,7 @@ pub struct Advanced<'a> {
     book_override: bool,
     focus: usize,
     scale: u16,
-    margin: u16,
+    settings: super::TypeSettings,
     error: Option<&'static str>,
 }
 
@@ -46,7 +61,7 @@ impl<'a> Advanced<'a> {
             book_override,
             focus: 0,
             scale: screen.scale_percent(),
-            margin: screen.settings().style.margin,
+            settings: screen.settings(),
             error: None,
         }
     }
@@ -74,30 +89,16 @@ impl<'a> Advanced<'a> {
         if self.scope == Scope::Inherit {
             self.scope = Scope::Book;
         }
-        let step = |value: u16| {
-            if right {
-                value.saturating_add(1)
-            } else {
-                value.saturating_sub(1)
-            }
+        let mut draft = self.current();
+        let field = FIELDS[self.focus - 1];
+        // Desktop toggles paired choices with either arrow key.
+        let right = match draft.value(field) {
+            Value::Choice(_, _, active) => !active,
+            _ => right,
         };
-        let side = |value: &mut Option<u16>| {
-            let new = step(value.unwrap_or(self.margin));
-            *value = (new != self.margin).then_some(new);
-        };
-        let v = &mut self.draft.values;
-        match self.focus {
-            1 => side(&mut v.left),
-            2 => side(&mut v.right),
-            3 => side(&mut v.top),
-            4 => side(&mut v.bottom),
-            5 => v.paragraph_gap = step(v.paragraph_gap),
-            6 => v.indent = step(v.indent),
-            7 => v.bold = !v.bold,
-            8 => self.draft.justified = !self.draft.justified,
-            9 => v.hyphenate = !v.hyphenate,
-            _ => {}
-        }
+        draft.adjust(field, right, self.typography, Bounds::UNBOUNDED);
+        self.draft.values = draft.layout;
+        self.draft.justified = draft.justified;
     }
 
     fn apply(&mut self, screen: &mut ReaderScreen<'a>) -> Change {
@@ -187,6 +188,23 @@ impl<'a> Advanced<'a> {
         screen: &mut ReaderScreen<'a>,
         frame: &Frame,
     ) -> Change {
+        if let Some(inspector) = Inspector::new(frame, screen, true) {
+            let Some((index, right)) = inspector.hit(gesture) else {
+                return Change::None;
+            };
+            self.focus = index;
+            return self.command(
+                if index >= RESET {
+                    Command::Select
+                } else if right {
+                    Command::Right
+                } else {
+                    Command::Left
+                },
+                screen,
+                frame,
+            );
+        }
         let Gesture::Tap(x, y) = gesture else {
             return Change::None;
         };
@@ -209,39 +227,28 @@ impl<'a> Advanced<'a> {
         self.command(action, screen, frame)
     }
 
+    fn current(&self) -> TypeDraft {
+        TypeDraft {
+            settings: if self.scope == Scope::Inherit {
+                self.typography.global.get()
+            } else {
+                self.settings
+            },
+            layout: self.draft.values,
+            justified: self.draft.justified,
+        }
+    }
+
     fn rows(&self) -> [(&'static str, String); ROWS] {
-        let v = self.draft.values;
-        let side = |value: Option<u16>| {
-            value.map_or_else(|| format!("Auto · {}", self.margin), |v| v.to_string())
-        };
+        let draft = self.current();
         let scope = match self.scope {
             Scope::Defaults => "Defaults",
             Scope::Book => "This book",
             Scope::Inherit => "Use defaults",
         };
-        [
-            ("Save for", scope.to_owned()),
-            ("Left margin", side(v.left)),
-            ("Right margin", side(v.right)),
-            ("Top margin", side(v.top)),
-            ("Bottom margin", side(v.bottom)),
-            ("Paragraph gap", v.paragraph_gap.to_string()),
-            ("First-line indent", v.indent.to_string()),
-            ("Weight", if v.bold { "Bold" } else { "Regular" }.to_owned()),
-            (
-                "Alignment",
-                if self.draft.justified {
-                    "Justified"
-                } else {
-                    "Left"
-                }
-                .to_owned(),
-            ),
-            (
-                "Hyphenation",
-                if v.hyphenate { "Auto" } else { "Off" }.to_owned(),
-            ),
-            (
+        std::array::from_fn(|i| match i {
+            0 => ("Save for", scope.to_owned()),
+            RESET => (
                 if self.scope == Scope::Defaults {
                     "Reset advanced layout"
                 } else {
@@ -249,9 +256,19 @@ impl<'a> Advanced<'a> {
                 },
                 String::new(),
             ),
-            ("Apply", String::new()),
-            ("Cancel", String::new()),
-        ]
+            APPLY => ("Apply", String::new()),
+            CANCEL => ("Cancel", String::new()),
+            _ => {
+                let field = FIELDS[i - 1];
+                let value = match draft.value(field) {
+                    Value::Choice(off, on, active) => if active { on } else { off }.to_owned(),
+                    Value::Pixels(px) => px.to_string(),
+                    Value::Inherited(px) => format!("Auto · {px}"),
+                    Value::Font(_) => unreachable!(),
+                };
+                (field.label(), value)
+            }
+        })
     }
 
     #[cfg(target_os = "macos")]
@@ -265,7 +282,29 @@ impl<'a> Advanced<'a> {
         page
     }
 
-    pub fn draw(&self, frame: &mut Frame) {
+    pub fn draw(&self, frame: &mut Frame, screen: &ReaderScreen<'_>) {
+        let help = self.error.unwrap_or(match self.scope {
+            Scope::Defaults => "Applies to books without an override.",
+            Scope::Book => "Includes this book’s Aa settings.",
+            Scope::Inherit => "Apply to remove this book’s override.",
+        });
+        if let Some(inspector) = Inspector::new(frame, screen, true) {
+            let draft = TypeDraft {
+                layout: self.draft.scaled(screen.scale_percent()),
+                ..self.current()
+            };
+            return inspector.draw(
+                frame,
+                screen,
+                Panel {
+                    draft,
+                    focus: self.focus,
+                    rows: &self.rows(),
+                    caption: help,
+                },
+            );
+        }
+        screen.reader().render(frame);
         let g = Geometry::new(frame, self.scale);
         if g.row < 6 {
             return;
@@ -293,11 +332,6 @@ impl<'a> Advanced<'a> {
             g.row * 3 / 4,
             right,
         );
-        let help = self.error.unwrap_or(match self.scope {
-            Scope::Defaults => "Applies to books without an override.",
-            Scope::Book => "Includes this book’s Aa settings.",
-            Scope::Inherit => "Apply to remove this book’s override.",
-        });
         draw(frame, help, left, title + g.row * 6 / 5, g.row / 2, right);
         let rows = self.rows();
         let minus = g.split - 5 * g.row / 2;
