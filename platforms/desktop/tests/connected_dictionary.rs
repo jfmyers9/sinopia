@@ -7,7 +7,7 @@ use sinopia_core::{
         Change,
         Command::{self, Back, Down, Right, Select, Up},
     },
-    dictionary::DictionaryOverlay,
+    dictionary::{DictionaryOverlay, SlotSelection},
 };
 use sinopia_esp32::{
     checksum,
@@ -201,7 +201,13 @@ fn check_visit(device: Device, frames: &[u32]) -> u32 {
     assert_eq!(overlay.selected_word(&reader), Some("The"));
     overlay.draw(&reader, &mut frame, FONT).unwrap();
     let the = checksum(&frame);
-    let mut show = |key, word: &str, body: Option<&str>| {
+    // All three slots have metadata, including the damaged second source.
+    let SlotSelection::Choose(mut picker) = SlotSelection::probe(|i| i < 3) else {
+        unreachable!()
+    };
+    let mut show = |slot, key, word: &str, body: Option<&str>| {
+        assert!(picker.focus_row(slot));
+        overlay.set_sources(picker);
         assert_eq!(
             overlay.command(key, &reader, &frame, FONT, |query| {
                 assert_eq!(query, word);
@@ -213,13 +219,13 @@ fn check_visit(device: Device, frames: &[u32]) -> u32 {
         assert!(overlay.draw(&reader, &mut frame, FONT).unwrap());
         checksum(&frame)
     };
-    let other = show(Down, "Other", None);
-    let first = show(Select, "Other", Some("Different."));
-    assert_eq!(show(Select, "Other", None), other);
-    let key = show(Down, "Key", None);
-    let second = show(Select, "Key", Some("Opens a lock."));
-    assert_eq!(show(Select, "Key", None), key);
-    let alternate = show(Select, "Key", Some("A musical scale."));
+    let other = show(0, Down, "Other", None);
+    let first = show(0, Select, "Other", Some("Different."));
+    assert_eq!(show(0, Select, "Other", None), other);
+    let key = show(0, Down, "Key", None);
+    let second = show(0, Select, "Key", Some("Opens a lock."));
+    assert_eq!(show(0, Select, "Key", None), key);
+    let alternate = show(2, Select, "Key", Some("A musical scale."));
     assert_ne!(other, first);
     assert_ne!(key, second);
     assert_ne!(second, alternate);

@@ -55,6 +55,12 @@ fn dictionaries(card: &Card) {
 fn check_result(reader: &daily::Reader<'_>, damaged: bool) {
     let text = reader.app().session().reader();
     let mut overlay = DictionaryOverlay::default();
+    use sinopia_core::dictionary::SlotSelection;
+    let SlotSelection::Choose(mut picker) = SlotSelection::probe(|i| matches!(i, 0 | 2)) else {
+        unreachable!()
+    };
+    assert!(picker.focus_row(usize::from(!damaged)));
+    overlay.set_sources(picker);
     overlay.enable_highlights();
     overlay.open_at(text, 110, 50);
     if damaged {

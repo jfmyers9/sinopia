@@ -162,7 +162,7 @@ impl Tools {
                 return Change::None;
             }
             Panel::Dictionary => {
-                if let Some(picker) = self.overlay.switch_source(frame, gesture) {
+                if let Some(picker) = self.overlay.switch_source(reader, frame, gesture) {
                     // Release the current sparse index and handles before
                     // choosing another source for the same held word.
                     self.lexicon.cancel();
@@ -177,6 +177,43 @@ impl Tools {
             Some(key) => self.command(key, reader, frame, font),
             None => Change::None,
         }
+    }
+
+    /// Native panels borrow the same selection, result and numbered-slot snapshot.
+    pub fn dictionary(&self) -> Option<&DictionaryOverlay> {
+        (self.panel == Panel::Dictionary).then_some(&self.overlay)
+    }
+
+    pub fn toggle_full_entry(&mut self) -> Change {
+        if self.panel != Panel::Dictionary {
+            return Change::None;
+        }
+        self.overlay.toggle_full_entry()
+    }
+
+    pub fn turn_definition(
+        &mut self,
+        page: sinopia_core::dictionary::DefinitionPage,
+        key: Command,
+    ) -> Change {
+        if self.panel != Panel::Dictionary {
+            return Change::None;
+        }
+        self.overlay.turn_definition(page, key)
+    }
+
+    /// A direct source tab follows the same validation path as the slot menu.
+    pub fn dictionary_source(&mut self, reader: &TextReader<'_>, row: usize) -> Change {
+        let Some(mut picker) = self.dictionary().and_then(DictionaryOverlay::sources) else {
+            return Change::None;
+        };
+        if picker.focus() == row || !picker.focus_row(row) || !self.overlay.reselect() {
+            return Change::None;
+        }
+        self.lexicon.cancel();
+        self.overlay.set_sources(picker);
+        self.panel = Panel::Loading(lexicon::Load::Slot(picker.slots()[row]));
+        self.start_pending(reader, Change::Redraw)
     }
 
     /// The X4 daily reader has a persistent marks editor. Other hosts

@@ -130,6 +130,7 @@ fn repeated_large_lookup_cancels_sleeps_and_recovers_at_the_same_passage() {
                 assert!(!reader.loading());
                 let text = reader.app().session().reader();
                 let mut expected = DictionaryOverlay::default();
+                super::expected_source(&mut expected, 1);
                 expected.enable_highlights();
                 expected.open_at(text, 110, 50);
                 if visit == Damaged {

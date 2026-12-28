@@ -5,7 +5,6 @@ use super::{
     line_len,
 };
 use core::ops::Range;
-use unicode_segmentation::UnicodeSegmentation;
 
 type Face<'a> = PxScaleFont<FontRef<'a>>;
 
@@ -115,8 +114,7 @@ pub(super) fn picker_command(x: u16, y: u16) -> Option<Command> {
 pub(super) fn picker(
     frame: &mut Frame,
     ui_font: &[u8],
-    page: &str,
-    word: &Range<usize>,
+    word: super::Word<'_>,
 ) -> Result<(), TextError> {
     let font = FontRef::try_from_slice(ui_font)
         .map_err(|_| TextError::InvalidFont)?
@@ -128,10 +126,9 @@ pub(super) fn picker(
         }
     }
     Rect::new(52, 308, 376, 184).box_outline(frame);
-    Rect::new(64, 313, 352, 56).label(frame, &font, &page[word.clone()]);
+    Rect::new(64, 313, 352, 56).label(frame, &font, word.text);
     let font = font.with_scale(26.0);
-    let previous = page[..word.start].unicode_words().next().is_some();
-    let next = page[word.end..].unicode_words().next().is_some();
+    let (previous, next) = (word.previous, word.next);
     if previous {
         PREVIOUS.button(frame, &font, "Previous word", false);
     } else if next {
@@ -178,6 +175,9 @@ impl Summary {
             highlights: highlights && kind == Kind::Entry,
         }
     }
+    pub(super) fn source(&self) -> Rect {
+        Rect::new(20, self.y + 17, 133, 52)
+    }
     fn close(&self) -> Rect {
         Rect::new(390, self.y + 12, 68, 64)
     }
@@ -220,7 +220,14 @@ impl Summary {
         }
         None
     }
-    pub(super) fn draw(&self, frame: &mut Frame, panel: &mut Panel<'_>, word: &str, body: &str) {
+    pub(super) fn draw(
+        &self,
+        frame: &mut Frame,
+        panel: &mut Panel<'_>,
+        word: &str,
+        body: &str,
+        source: Option<u8>,
+    ) {
         for y in self.y..self.y + Self::HEIGHT {
             let border = if self.y == 0 {
                 y + 3 >= Self::HEIGHT
@@ -232,7 +239,17 @@ impl Summary {
             }
         }
         let title = panel.font.clone().with_scale(42.);
-        Rect::new(14, self.y + 12, 366, 64).label(frame, &title, word);
+        if let Some(slot) = source {
+            self.source().button(
+                frame,
+                &title.clone().with_scale(22.),
+                &alloc::format!("Dict. {}  ›", slot + 1),
+                false,
+            );
+            Rect::new(157, self.y + 12, 230, 64).label(frame, &title.clone().with_scale(38.), word);
+        } else {
+            Rect::new(14, self.y + 12, 366, 64).label(frame, &title, word);
+        }
         let close = self.close();
         for i in 0..23 {
             for d in 0..3 {
@@ -347,20 +364,17 @@ pub(super) fn definition(
         source,
     } = actions;
     frame.clear();
-    let below = {
-        let mut lines = panel.lines(body).skip(first);
-        for (row, line) in lines.by_ref().take(panel.rows).enumerate() {
-            draw_line(
-                frame,
-                &panel.font,
-                BODY.x,
-                (BODY.y + row * panel.step) as f32 + panel.font.ascent(),
-                line,
-                Some(BODY.x + BODY.width),
-            );
-        }
-        lines.next().is_some()
-    };
+    let below = super::DefinitionPage::visit(first, panel.rows, panel.lines(body), |row, line| {
+        draw_line(
+            frame,
+            &panel.font,
+            BODY.x,
+            (BODY.y + row * panel.step) as f32 + panel.font.ascent(),
+            line,
+            Some(BODY.x + BODY.width),
+        );
+    })
+    .more;
     let above = first != 0;
     // Reuse one parsed font for every label on the constrained reader.
     let small = panel.font.with_scale(23.0);

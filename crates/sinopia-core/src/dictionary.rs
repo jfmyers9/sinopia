@@ -3,6 +3,8 @@
 mod portrait;
 mod slots;
 mod stardict;
+mod view;
+pub use view::{DefinitionPage, Word};
 
 pub use slots::{SlotPicker, SlotSelection};
 pub use stardict::{LookupError, StarDict, StarDictOpen};
@@ -59,24 +61,34 @@ impl DictionaryOverlay {
 
     /// Return the current picker with the selected row focused. Release the
     /// old entry before the host validates the next source for this same word.
-    pub fn switch_source(&mut self, frame: &Frame, gesture: Gesture) -> Option<SlotPicker> {
+    pub fn switch_source(
+        &mut self,
+        reader: &TextReader<'_>,
+        frame: &Frame,
+        gesture: Gesture,
+    ) -> Option<SlotPicker> {
         let picker = self.sources?;
         let State::Definition {
             word: Some(word),
-            expanded: true,
+            expanded,
+            kind,
             ..
         } = self.state.as_ref()?
         else {
             return None;
         };
-        if !portrait::matches(frame)
-            || !matches!(gesture,Gesture::Tap(x,y) if portrait::SOURCE.contains(x,y))
-        {
+        if !portrait::matches(frame) {
             return None;
         }
-        self.switching = true;
-        self.state = Some(State::Select(word.clone()));
-        Some(picker)
+        let target = if *expanded {
+            portrait::SOURCE
+        } else {
+            portrait::Summary::new(reader, word, *kind, self.highlights).source()
+        };
+        if !matches!(gesture,Gesture::Tap(x,y) if target.contains(x,y)) {
+            return None;
+        }
+        self.reselect().then_some(picker)
     }
 
     /// The returned selection uses page-relative bytes and is anchored at
@@ -110,7 +122,7 @@ impl DictionaryOverlay {
         if !target.contains(x, y) {
             return None;
         }
-        Self::validated_selection(reader, word.clone())
+        self.highlight_selection(reader)
     }
 
     fn validated_selection(
@@ -516,22 +528,8 @@ impl DictionaryOverlay {
                 let Ok(panel) = Panel::new(frame, ui_font, reader.font_size()) else {
                     return Some(Change::None);
                 };
-                let next = match command {
-                    Command::Left | Command::Up => first_line.saturating_sub(panel.rows),
-                    Command::Right | Command::Down
-                        if panel.lines(body).nth(*first_line + panel.rows).is_some() =>
-                    {
-                        *first_line + panel.rows
-                    }
-                    _ => *first_line,
-                };
-                let changed = next != *first_line;
-                *first_line = next;
-                if changed {
-                    Change::Redraw
-                } else {
-                    Change::None
-                }
+                DefinitionPage::visit(*first_line, panel.rows, panel.lines(body), |_, _| {})
+                    .turn(first_line, command)
             }
         };
         Some(change)
@@ -578,8 +576,8 @@ impl DictionaryOverlay {
         }
         match state {
             State::Select(_) => {
-                if portrait && let Some(range) = selection {
-                    portrait::picker(frame, ui_font, reader.page_text(), range)?;
+                if portrait && let Some(word) = self.selected(reader) {
+                    portrait::picker(frame, ui_font, word)?;
                 }
             }
             State::Definition {
@@ -591,8 +589,13 @@ impl DictionaryOverlay {
                 let word = selection.and_then(|range| reader.page_text().get(range.clone()));
                 if summary && let (Some(range), Some(text)) = (selection, word) {
                     let mut panel = Panel::new(frame, ui_font, reader.font_size().clamp(22, 30))?;
-                    portrait::Summary::new(reader, range, *kind, self.highlights)
-                        .draw(frame, &mut panel, text, body);
+                    portrait::Summary::new(reader, range, *kind, self.highlights).draw(
+                        frame,
+                        &mut panel,
+                        text,
+                        body,
+                        self.sources.map(|p| p.slots()[p.focus()]),
+                    );
                     return Ok(true);
                 }
                 let panel = Panel::new(frame, ui_font, reader.font_size())?;
@@ -663,14 +666,9 @@ impl<'a> Panel<'a> {
         })
     }
 
-    fn lines<'b>(&'b self, mut body: &'b str) -> impl Iterator<Item = &'b str> + 'b {
-        core::iter::from_fn(move || {
-            if body.is_empty() {
-                return None;
-            }
-            let (line, rest) = body.split_at(line_len(&self.font, body, self.text_width as f32));
-            body = rest;
-            Some(line.trim_end())
+    fn lines<'b>(&'b self, body: &'b str) -> impl Iterator<Item = &'b str> + 'b {
+        view::lines(body, |text| {
+            line_len(&self.font, text, self.text_width as f32)
         })
     }
 
