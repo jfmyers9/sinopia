@@ -138,6 +138,15 @@ cp "$root/fb0" "$frames/$n"
         before, asleep, after = [(root / f"standby/{n}").read_bytes() for n in (2, 3, 4)]
         assert before == after != asleep and position.read_bytes() == save
         assert all(asleep[i+1236:i+1248] == b"\x55" * 12 for i in range(0, len(blank), 1248))
+        # Account setup, reading tools and standby use the real portrait UI.
+        orbit, accounts, field = gesture(632, 80), gesture(600, 750), gesture(650, 345)
+        assert launch("accounts", orbit + accounts + field + back * 4) == start + ["refresh"] * 7 + ["start"]
+        toolbar, review = gesture(1190, 1590), gesture(600, 1010)
+        assert launch("paused", first + toolbar + review + sleep + turn + wake + back * 3) == (
+            start + ["refresh"] * 5 + ["timer"] + ["refresh"] * 3 + ["start"])
+        assert (root / "paused/4").read_bytes() == (root / "paused/6").read_bytes()
+        assert (root / "paused/4").read_bytes() != (root / "paused/5").read_bytes()
+        assert position.read_bytes() == save
         # Exercise the actual toolbar through the no-framework launcher.
         panels = [gesture(x, 1590) + back for x in (110, 288, 850, 1020, 1190)]
         assert launch("toolbar", first + b"".join(panels) + back * 2) == start + ["refresh"] * 13 + ["start"]
@@ -153,4 +162,4 @@ cp "$root/fb0" "$frames/$n"
         calendar = [(root / f"calendar/{n}").read_bytes() for n in range(1, 8)]
         assert calendar[0] == calendar[6] and calendar[1] == calendar[5]
         assert calendar[2] == calendar[4] != calendar[3]
-        print("PW5 KMC: check, refusal, UI recovery, refresh failure, padded turn and resume passed")
+        print("PW5 KMC: check, refusal, UI recovery, refresh failure, padded turn, BookOrbit, standby and resume passed")

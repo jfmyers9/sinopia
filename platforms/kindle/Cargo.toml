@@ -7,6 +7,9 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+sinopia-kosync = { path = "../../tools/koreader/kosync", optional = true }
+ureq = { version = "3.4", optional = true, default-features = false, features = ["rustls"] }
+base64 = { version = "0.22", optional = true, default-features = false, features = ["alloc"] }
 sinopia-core.workspace = true
 sinopia-device = { workspace = true, optional = true }
 sinopia-reader.workspace = true
@@ -20,6 +23,7 @@ sinopia-fonts.workspace = true
 evdev = { version = "0.13.2", default-features = false }
 
 [features]
+bookorbit = ["filesystem", "dep:sinopia-kosync", "sinopia-reader/opds", "sinopia-reader/sync", "dep:ureq", "dep:base64"]
 filesystem = ["sinopia-reader/references", "dep:sinopia-storage", "dep:sinopia-device", "sinopia-device/covers"]
 
 [lints]

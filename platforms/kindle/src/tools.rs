@@ -31,6 +31,8 @@ pub(crate) struct Active {
 
 pub(crate) struct ReadingTools {
     root: PathBuf,
+    #[cfg(feature = "bookorbit")]
+    pub orbit: Option<crate::bookorbit::Orbit>,
     pub cover: Option<alloc::rc::Rc<Frame>>,
     pub active: Option<Active>,
     pub passages: Passages,
@@ -44,6 +46,8 @@ impl ReadingTools {
         Self {
             root: root.into(),
             active: None,
+            #[cfg(feature = "bookorbit")]
+            orbit: None,
             cover: None,
             passages: Passages::default(),
             observer: None,
@@ -120,6 +124,10 @@ impl ReadingTools {
                 self.event(active.book, active.anchor, cause);
             }
             if asleep {
+                #[cfg(feature = "bookorbit")]
+                if let Some(orbit) = &self.orbit {
+                    orbit.cancel();
+                }
                 display.suspend(self.cover.as_deref())?;
             }
         }
@@ -143,6 +151,13 @@ impl ReadingTools {
     }
 }
 
+pub(crate) struct Panels<'a> {
+    pub passages: &'a mut Passages,
+    pub prefs: Option<Preferences>,
+    #[cfg(feature = "bookorbit")]
+    pub orbit: Option<&'a mut crate::bookorbit::Orbit>,
+}
+
 impl Active {
     pub fn advance(&mut self, screen: &ReaderScreen<'_>) -> (Change, Effects) {
         let change = self.tools.advance(screen.reader());
@@ -155,10 +170,34 @@ impl Active {
         screen: &mut ReaderScreen<'_>,
         frame: &Frame,
         font: &[u8],
-        passages: &mut Passages,
-        prefs: Option<Preferences>,
+        panels: Panels<'_>,
     ) -> Result<(Change, Effects), EpubError> {
+        let Panels {
+            passages,
+            prefs,
+            #[cfg(feature = "bookorbit")]
+            mut orbit,
+        } = panels;
         let before = screen.anchor();
+        #[cfg(feature = "bookorbit")]
+        let anchor = sinopia_kosync::manual::Anchor {
+            book: self.book,
+            position: before,
+            modified: 0,
+        };
+        #[cfg(feature = "bookorbit")]
+        if let Some(o) = orbit.as_deref_mut()
+            && o.active()
+        {
+            let mut change = o.input(input, frame, Some(anchor));
+            if let Some(target) = o.restore.take()
+                && !self.notes.restore(screen, target)
+            {
+                o.failed("Cannot open that passage.");
+                change = Change::Redraw;
+            }
+            return Ok(self.transition(change, before != screen.anchor()));
+        }
         if !self.tools.active()
             && !screen.menu_open()
             && let Some(change) = self
@@ -168,6 +207,16 @@ impl Active {
                 .or_else(|| self.notes.page(input, screen))
         {
             return Ok(self.transition(change, before != screen.anchor()));
+        }
+        #[cfg(feature = "bookorbit")]
+        if !self.tools.active()
+            && !screen.menu_open()
+            && let Some(o) = orbit.as_deref_mut()
+        {
+            let change = o.input(input, frame, Some(anchor));
+            if change != Change::None {
+                return Ok(self.transition(change, false));
+            }
         }
         // Panels and inline links have first refusal at the original coordinates.
         let mut input = input;
@@ -209,6 +258,11 @@ impl Active {
                 _ => Change::None,
             },
             Some(Event::Command(Command::Up)) if !screen.menu_open() => {
+                #[cfg(feature = "bookorbit")]
+                if orbit.is_some() {
+                    let change = self.tools.open_connected(self.notes.can_return());
+                    return Ok(self.transition(change, false));
+                }
                 self.tools.open_with_links(self.notes.can_return())
             }
             Some(Event::Command(key)) => {
@@ -216,6 +270,13 @@ impl Active {
             }
             _ => Change::None,
         };
+        #[cfg(feature = "bookorbit")]
+        if let Some(o) = orbit
+            && self.tools.take_orbit_request()
+        {
+            o.open();
+            return Ok(self.transition(Change::Redraw, false));
+        }
         let change = if self.tools.take_links_request() {
             self.notes.list(screen)
         } else if self.tools.take_return_request() {
@@ -251,7 +312,7 @@ impl Active {
             }
             Event::Command(_) => return Some(input),
             Event::Touch(gesture) => gesture,
-            Event::Sleep | Event::Wake => return None,
+            _ => return None,
         };
         if screen.menu_open() {
             return screen.type_touch(frame, gesture).map(Event::Command);

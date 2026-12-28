@@ -120,8 +120,8 @@ impl Display for Panel<'_> {
                 .line(&mut image, 26., "Sinopia   ·   Sleeping", 0..618, 760, true);
         }
         let mut row = [0; 1236];
-        for (y, pixels) in image.pixels().chunks_exact(618).enumerate() {
-            for (pair, value) in row.chunks_exact_mut(2).zip(pixels) {
+        for (y, pixels) in image.pixels().as_chunks::<618>().0.iter().enumerate() {
+            for (pair, value) in row.as_chunks_mut::<2>().0.iter_mut().zip(pixels) {
                 pair.fill(*value);
             }
             for j in [2 * y, 2 * y + 1] {

@@ -69,6 +69,12 @@ pub(super) fn read(
     fs::create_dir_all(state)?;
     let mut library = Library::open(books, state)?;
     library.enable_touch_ui();
+    #[cfg(feature = "bookorbit")]
+    if panel.direct() {
+        let private = cfg!(all(target_arch = "arm", target_os = "linux"))
+            .then(|| PathBuf::from("/var/local/sinopia"));
+        library.enable_bookorbit(books, private, events.notifier());
+    }
     #[cfg(all(target_os = "linux", target_arch = "arm"))]
     library.set_shelf_status(status);
     let mut failure = None;

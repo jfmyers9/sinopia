@@ -26,8 +26,8 @@ and UI restart still need verification on your firmware.
    successful UI restart.
 4. Eject and unplug. Open **Sinopia (no framework)**. It repeats the check,
    stops the Kindle UI, grabs touch, and displays the shelf. The first launch
-   can take a few seconds. Keep USB disconnected and avoid sleep or closing
-   the cover while Sinopia is open. Exit before changing readers.
+   can take a few seconds. Keep USB disconnected. Check that tapping Exit
+   brings Home back before trying standby or networking. Exit before changing readers.
 
 ## Read and exit
 
@@ -60,12 +60,69 @@ Keep `extensions/sinopia/state` for progress, typography, bookmarks and
 history. Desktop's offline Kindle exchange uses this same layout.
 Amazon purchases and KOReader sidecars are separate.
 
+## Sleep and wake
+
+Start with the sample book. Turn one page, open **Tools**, briefly press the
+power button, then wake the Kindle. The same menu should come back. Close it
+and check the page. Try the magnetic cover separately if you use one.
+
+Sinopia listens to powerd while the Kindle UI is stopped. It requests sleep
+after 15 minutes without a gesture. The Kindle can initiate standby earlier.
+Standby checkpoints reading time, ignores touch and shows a cached cover or
+the Sinopia landscape. Wake refreshes the exact last screen before the clock
+can resume. Neither event counts as a turn or starts a sync. A transfer in
+progress is cancelled at the next safe point. A request already sent may have
+reached the server. Check progress again before sending another update.
+
+## BookOrbit over Tailscale
+
+1. Enable Wi-Fi and confirm that KOReader's Tailscale plugin is signed in
+   and working in userspace mode. Check the Kindle clock. Close KOReader.
+   Use your BookOrbit server's full HTTPS Tailscale Serve name, such as
+   `books.example.ts.net`. You can include a port. Short names, IP addresses,
+   paths, self-signed certificates and redirects are rejected.
+2. In Sinopia tap **BookOrbit → Server and accounts**, or hold the lower
+   left corner. Enter the server first. Enter your BookOrbit KOReader sync
+   username and password. For downloads, enter the OPDS credentials separately.
+   Use **Done** for each field. Changing the host clears both passwords.
+   The touch keyboard supports printable ASCII, up to 192 characters per field.
+3. Entries last until exit by default. **Remember on this Kindle** explicitly
+   saves a plain-text copy in `/var/local/sinopia/bookorbit` with owner-only
+   permissions, outside USB storage. Use it again after changes to replace
+   that copy. **Forget accounts** removes Sinopia's saved copy and clears
+   the active fields. Sinopia never imports KOReader logins.
+4. Tap **Back → Test sync login**. On the shelf, **Browse catalog** opens
+   the BookOrbit OPDS feed. Select an EPUB, then confirm the download.
+   Sinopia checks it before adding it to the library. Files are limited to
+   32 MiB and existing destination files are preserved.
+5. Open a book. Hold the lower right corner or choose **Tools → BookOrbit
+   → Check reading progress**. Review the two passages, choose which one to
+   use and confirm. **Use BookOrbit position** changes this Kindle. Use
+   **Return to passage** in Tools to undo the jump. **Set BookOrbit to this
+   page** publishes the Kindle passage using the current time and checks
+   the result. If a passage cannot be matched, try the same EPUB edition.
+
+Only manual reading progress and catalog downloads are supported. Bookmarks,
+highlights and notes remain local. Opening a book, turning pages and closing
+the app never send progress. Back out of a review to leave both positions alone.
+
+Connections use KOReader's local HTTP proxy at `127.0.0.1:1056`. If it is
+absent and no tailscaled process exists, a requested connection can start
+the installed daemon with its existing private identity and running preference.
+Sinopia leaves it running for KOReader. It never enrolls a node, changes the
+VPN preference, or retries over a direct connection. If a connection fails,
+check Wi-Fi and the proxy in KOReader. Local reading remains available.
+
 ## Recovery and removal
 
-With no recognized gesture the reader exits after three minutes. If touch
-fails, wait for that timeout. A crash of the launcher itself or a failed
-UI restart may require restarting the Kindle. After reboot inspect
+If powerd fails to enter standby within ten seconds of an idle sleep
+request, Sinopia exits to the launcher. A failed power-event listener
+also ends the session. If touch stops responding, try a sleep/wake cycle.
+A crash or a failed UI restart may require restarting the Kindle. After reboot inspect
 `last-run.txt`. If an interrupted launch left an empty `.running`
 folder inside `extensions/sinopia`, remove that lock only after confirming
-Sinopia has stopped. To uninstall, close Sinopia, back up books and state,
-then remove the two Sinopia scriptlets and the Sinopia folder only.
+Sinopia has stopped. If a download was interrupted by a crash, remove a
+leftover `books/.sinopia-import.tmp` only while Sinopia is closed.
+Before uninstalling, use **Forget accounts** if you saved credentials.
+Close Sinopia, back up books and state, then remove the two Sinopia
+scriptlets and the Sinopia folder only.

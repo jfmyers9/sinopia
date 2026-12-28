@@ -25,7 +25,7 @@ impl Startup<'_> {
         library: &Library,
         frame: &Frame,
         exact: Option<&Path>,
-    ) -> io::Result<Option<ReaderScreen<'_>>> {
+    ) -> io::Result<Option<(ReaderScreen<'_>, std::path::PathBuf)>> {
         let row = library.shelf.selected();
         let id = row.and_then(|book| book.id);
         let selection = if id.is_some() {
@@ -54,7 +54,7 @@ impl Startup<'_> {
             }
             let file = FileReader::from(File::open(path).ok()?);
             let book = Publication::with_limits(file, self.limits.epub).ok()?;
-            (book.book_id() == id).then_some(book)
+            (book.book_id() == id).then_some((book, path))
         });
         // Revalidate identity before reading any state for the selected row.
         let Some(first) = copies.next() else {
@@ -63,16 +63,19 @@ impl Startup<'_> {
         let saved = library.host.load(id)?;
         let size = library.host.load_size(id)?.unwrap_or(self.default_size);
         let settings = typography::load(library.tools.root(), id, size);
-        Ok(core::iter::once(first).chain(copies).find_map(|book| {
-            self.restore(
-                Rc::new(book),
-                frame,
-                settings,
-                saved,
-                library.ui.as_ref().map_or(0, |ui| ui.prefs.inset()),
-            )
-            .ok()
-        }))
+        Ok(core::iter::once(first)
+            .chain(copies)
+            .find_map(|(book, path)| {
+                self.restore(
+                    Rc::new(book),
+                    frame,
+                    settings,
+                    saved,
+                    library.ui.as_ref().map_or(0, |ui| ui.prefs.inset()),
+                )
+                .ok()
+                .map(|screen| (screen, path.clone()))
+            }))
     }
 
     fn restore<'a>(

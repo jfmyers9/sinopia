@@ -37,6 +37,21 @@ impl Navigation {
         Ok(true)
     }
 
+    #[cfg(feature = "bookorbit")]
+    pub fn restore(
+        &mut self,
+        screen: &mut ReaderScreen<'_>,
+        target: sinopia_core::ReadingPosition,
+    ) -> bool {
+        let from = screen.anchor();
+        if screen.restore(target).unwrap_or(false) {
+            self.trail.record(from, screen.anchor());
+            true
+        } else {
+            false
+        }
+    }
+
     pub fn can_return(&self) -> bool {
         self.trail.target(Input::Previous).is_some()
     }

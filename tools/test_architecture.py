@@ -22,6 +22,12 @@ class ArchitectureTests(unittest.TestCase):
         for kind in (None, "build"):
             self.assertTrue(self.check("sinopia", "sinopia-kindle", kind))
 
+    def test_kindle_bookorbit_dependencies_are_opt_in(self):
+        for name in ("sinopia-kosync", "ureq", "base64"):
+            self.assertFalse(self.check("sinopia-kindle", name, optional=True, uses_default_features=False))
+            self.assertTrue(self.check("sinopia-kindle", name, optional=False, uses_default_features=False))
+        self.assertTrue(self.check("sinopia-kindle", "ureq", optional=True, uses_default_features=True))
+
     def test_kindle_input_is_arm_linux_example_only(self):
         arm = 'cfg(all(target_os = "linux", target_arch = "arm"))'
         for kind, target, defaults in [("dev", arm, False), ("dev", None, False),

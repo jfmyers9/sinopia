@@ -19,7 +19,7 @@ HERE = Path(__file__).resolve().parent
 def build():
     messages = subprocess.check_output([
         "cargo", "build", "--locked", "--offline", "--quiet", "-p", "sinopia-kindle",
-        "--features", "filesystem", "--example", "kindle_device", "--message-format=json-render-diagnostics",
+        "--features", "bookorbit", "--example", "kindle_device", "--message-format=json-render-diagnostics",
     ], cwd=ROOT, text=True)
     for message in map(json.loads, messages.splitlines()):
         if (message["reason"] == "compiler-artifact" and message["executable"]

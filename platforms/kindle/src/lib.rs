@@ -5,6 +5,8 @@ extern crate alloc;
 #[cfg(feature = "filesystem")]
 extern crate std;
 
+#[cfg(feature = "bookorbit")]
+mod bookorbit;
 #[cfg(feature = "filesystem")]
 pub mod filesystem;
 #[cfg(feature = "filesystem")]
@@ -35,6 +37,8 @@ pub enum Event {
     /// Present the retained frame before resuming the reading clock.
     #[cfg(feature = "filesystem")]
     Wake,
+    #[cfg(feature = "bookorbit")]
+    Network,
 }
 
 /// Simulator defaults match the desktop profiles. A host can supply its own.
@@ -129,8 +133,12 @@ impl<H: Host> Context<'_, H> {
                         screen,
                         frame,
                         _font,
-                        &mut library.tools.passages,
-                        library.tools.prefs,
+                        tools::Panels {
+                            passages: &mut library.tools.passages,
+                            prefs: library.tools.prefs,
+                            #[cfg(feature = "bookorbit")]
+                            orbit: library.tools.orbit.as_mut(),
+                        },
                     )
                 })
                 .transpose()
@@ -177,6 +185,15 @@ impl<H: Host> Context<'_, H> {
         frame: &mut Frame,
         font: &[u8],
     ) -> Result<(), TextError> {
+        #[cfg(feature = "bookorbit")]
+        if let Some(orbit) = self
+            .library
+            .as_ref()
+            .and_then(|lib| lib.tools.orbit.as_ref())
+            && orbit.active()
+        {
+            return orbit.draw(frame);
+        }
         #[cfg(feature = "filesystem")]
         if let Some(library) = &self.library
             && library.tools.passages.draw(screen, frame, font)?

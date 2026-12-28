@@ -5,6 +5,31 @@ The [build and staging guide](device/README.md) also covers an external
 foreground launcher on PW5 and PW6.
 The normal adapter and offline verifier require no device.
 
+## Connected PW5 package
+
+The no-framework package enables [BookOrbit and powerd](device/PW5.md#sleep-and-wake).
+The optional `bookorbit` feature keeps HTTP, rustls, Basic authentication
+and the host KOSync client out of the base adapter and offline firmware.
+The X4 Pro and PW5 share the OPDS parser, bounded body reader, EPUB validation,
+exact KOSync review, wall-clock check and verified publication. Desktop shares
+the HTTPS hostname policy. Kindle owns the installed proxy, touch setup,
+private files and power events. See the [device build](device/README.md).
+
+One worker runs one requested operation. Each HTTP exchange has a 25-second
+deadline with no redirects. Cancellation is checked between protocol steps,
+on each 8 KiB copy and during EPUB validation before publication. One feed
+is bounded to 64 KiB and 128 entries. Downloads stage up to 32 MiB on disk.
+The shared validator walks one page at a time, with a 48,000-byte mono frame,
+16,384 page limit and 128 MiB charged read budget. These limits exclude
+TLS buffers, publication metadata, decoding and allocator overhead.
+A completed import reuses the existing five-book shelf scan and focus path.
+
+Run `cargo test --locked -p sinopia-kindle --features bookorbit` for the
+touch scenarios and local CONNECT/TLS fixture. The fixture uses Python 3,
+OpenSSL and the desktop conformance peer. It uses no Tailscale account.
+`python3 platforms/kindle/verify.py` also drives standby and wake through
+the staged host using synthetic power events and padded display memory.
+
 ## Touch interface
 
 Both native launchers use the portrait [touch controls](device/PW5.md#read-and-exit).

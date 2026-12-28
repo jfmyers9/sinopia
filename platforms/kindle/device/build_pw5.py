@@ -18,10 +18,23 @@ TARGET = "armv7-unknown-linux-musleabihf"
 
 def build():
     env = os.environ.copy()
+    # Isolate cross-built C archives from the external-launcher build.
+    env.setdefault("CARGO_TARGET_DIR", str(REPO / "target/pw5-arm"))
     env.setdefault("CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_LINKER", "rust-lld")
+    # rustls uses ring. Its freestanding ARM assembly and C need no Kindle sysroot.
+    env.setdefault("CC_armv7_unknown_linux_musleabihf", "clang")
+    if "AR_armv7_unknown_linux_musleabihf" not in env:
+        sysroot = subprocess.check_output(["rustc", "--print", "sysroot"], text=True).strip()
+        archiver = shutil.which("llvm-ar") or next(
+            Path(sysroot).glob("lib/rustlib/*/bin/llvm-ar"), None)
+        if not archiver:
+            raise RuntimeError("Install llvm-ar with rustup component add llvm-tools")
+        env["AR_armv7_unknown_linux_musleabihf"] = str(archiver)
+    env.setdefault("CFLAGS_armv7_unknown_linux_musleabihf",
+                   "-nostdlibinc -ffreestanding -U__musl__ --target=" + TARGET)
     messages = subprocess.check_output([
         "cargo", "build", "--locked", "--release", "--target", TARGET,
-        "-p", "sinopia-kindle", "--features", "filesystem", "--example", "kindle_device",
+        "-p", "sinopia-kindle", "--features", "bookorbit", "--example", "kindle_device",
         "--message-format=json-render-diagnostics",
     ], env=env, cwd=REPO, text=True)
     for message in map(json.loads, messages.splitlines()):

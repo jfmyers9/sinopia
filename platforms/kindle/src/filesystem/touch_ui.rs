@@ -1,7 +1,7 @@
 //! The Paperwhite shelf. The host owns routing and cache lifetime. Book
 //! discovery, actions, covers, annotations and activity use filesystem services.
 mod calendar;
-mod canvas;
+pub(crate) mod canvas;
 use super::*;
 use alloc::string::String;
 use calendar::Calendar;
@@ -93,6 +93,7 @@ fn snapshot(text: &str) -> Option<(BookId, ReadingPosition, u16)> {
 }
 
 pub(super) struct Ui {
+    pub(super) connected: bool,
     tab: Tab,
     pub prefs: Preferences,
     dirty: bool,
@@ -108,6 +109,7 @@ pub(super) struct Ui {
 impl Ui {
     pub fn new(root: &Path) -> Self {
         Self {
+            connected: false,
             tab: Tab::Home,
             prefs: fat::load(&root.join("touch.txt"), Preferences::decode)
                 .ok()
@@ -136,6 +138,13 @@ impl Ui {
         }
         Ok(())
     }
+    #[cfg(feature = "bookorbit")]
+    pub(super) fn downloaded(&mut self) {
+        self.tab = Tab::Library;
+        self.calendar = None;
+        self.overview = None;
+    }
+
     pub fn refresh(&mut self, shelf: &EpubShelf<5>, host: &FileHost, limits: &Limits) {
         self.cache = Default::default();
         for (i, book) in shelf.books().iter().enumerate() {
@@ -400,7 +409,21 @@ impl Ui {
         sinopia_core::controls::bookshelf::book_icon(c.frame, 64, 48, 2);
         c.title(79, "Sinopia", 183..530, 75, false);
         if let Some(status) = self.status {
-            c.label(34, &status(), 535..941, 78, true);
+            if self.connected {
+                c.label(
+                    28,
+                    &status().replace("Battery ", "").replace("    ·    ", "  "),
+                    745..955,
+                    78,
+                    true,
+                );
+            } else {
+                c.label(34, &status(), 535..941, 78, true);
+            }
+        }
+        #[cfg(feature = "bookorbit")]
+        if self.connected {
+            c.button(crate::bookorbit::BUTTON, "BookOrbit", false);
         }
         c.button(EXIT, "Exit", false);
         c.fill(Rect(60, 149, 1080, 4), 0);

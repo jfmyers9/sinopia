@@ -8,10 +8,13 @@ version or launcher combination has been qualified yet.
 ## Paperwhite 5 with KMC and KOReader
 
 For an 11th-generation Paperwhite already running KOReader in no-framework
-mode, build the Sinopia scriptlets from the repository root.
+mode, build the Sinopia scriptlets from the repository root with Clang
+available. The connected build uses rustls and cross-compiles ring with
+the Rust toolchain's LLVM archiver.
 
 ```sh
 rustup target add armv7-unknown-linux-musleabihf
+rustup component add llvm-tools
 python3 -B platforms/kindle/device/build_pw5.py
 ```
 
@@ -39,7 +42,15 @@ with portrait pixel ranges is accepted. The reader acquires exclusive input
 after UI shutdown. Closing the device on exit releases it. The host test
 uses regular files, synthetic gestures, fake Upstart and a simulated
 1248-byte stride. It exercises both scriptlets, an interrupted stop, failed
-power and refresh helpers, launch, turn, exit and fresh-process resume.
+power and refresh helpers, launch, turn, standby, wake, exit and fresh-process
+resume. The framework-free host depends on `lipc-wait-event` and `lipc-set-prop`.
+It follows the [Kindle powerd interface used by KOReader](https://github.com/koreader/koreader/blob/master/frontend/device/kindle/powerd.lua)
+and [powerd event notifications](https://github.com/aleung27/kindle-eink-photo-frame).
+Only outOfScreenSaver resumes reading. A system background wake leaves the
+screen asleep. The 32-message queue includes touch, power and worker completion.
+Standby retains the live page and reuses the shelf thumbnail, with 509,232
+bytes for the half-resolution image and a 1,236-byte output row, excluding
+font rasterization, helper processes, runtime overhead and device buffers.
 
 ## Alternative PW5 or PW6 foreground launcher
 

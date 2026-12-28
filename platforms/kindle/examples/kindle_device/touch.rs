@@ -18,11 +18,17 @@ const IDLE: Duration = Duration::from_secs(180);
 pub(super) enum Message {
     Touch([u8; 16]),
     Power(Event),
+    #[cfg(feature = "bookorbit")]
+    Network,
 }
 
 pub(super) struct Input<'a> {
     queue: Receiver<io::Result<Message>>,
     listener: Option<super::power::Listener>,
+    #[cfg(feature = "bookorbit")]
+    notify: mpsc::SyncSender<io::Result<Message>>,
+    #[cfg(feature = "bookorbit")]
+    pending: bool,
     asleep: bool,
     last: Instant,
     refreshed: &'a Cell<Duration>,
@@ -41,6 +47,8 @@ impl<'a> Input<'a> {
         let listener = direct
             .then(|| super::power::listen(tx.clone()))
             .transpose()?;
+        #[cfg(feature = "bookorbit")]
+        let notify = tx.clone();
         // A blocked kernel read must not prevent an idle exit. This single
         // reader belongs to the process and ends with the foreground command.
         thread::Builder::new().spawn(move || {
@@ -70,6 +78,10 @@ impl<'a> Input<'a> {
         })?;
         Ok(Self {
             queue,
+            #[cfg(feature = "bookorbit")]
+            notify,
+            #[cfg(feature = "bookorbit")]
+            pending: false,
             listener,
             asleep: false,
             last: Instant::now(),
@@ -79,9 +91,20 @@ impl<'a> Input<'a> {
         })
     }
 
+    #[cfg(feature = "bookorbit")]
+    pub(super) fn notifier(&self) -> impl Fn() + Send + Sync + 'static + use<> {
+        let tx = self.notify.clone();
+        move || {
+            let _ = tx.send(Ok(Message::Network));
+        }
+    }
     pub(super) fn receive(&mut self) -> io::Result<Option<Event>> {
         let mut requested = false;
         loop {
+            #[cfg(feature = "bookorbit")]
+            if !self.asleep && core::mem::take(&mut self.pending) {
+                return Ok(Some(Event::Network));
+            }
             let idle = if requested {
                 Duration::from_secs(10)
             } else if self.listener.is_some() {
@@ -104,6 +127,8 @@ impl<'a> Input<'a> {
                 Err(RecvTimeoutError::Timeout) => return Ok(None),
                 Err(RecvTimeoutError::Disconnected) => return Err(Error::other("input stopped")),
                 Ok(Err(e)) => return Err(e),
+                #[cfg(feature = "bookorbit")]
+                Ok(Ok(Message::Network)) => self.pending = true,
                 Ok(Ok(Message::Power(event))) => {
                     self.asleep = event == Event::Sleep;
                     self.contact = Contact::default();

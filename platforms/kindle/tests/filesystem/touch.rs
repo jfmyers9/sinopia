@@ -391,3 +391,64 @@ with zipfile.ZipFile("a.epub") as src:
         Some(0)
     );
 }
+
+#[cfg(feature = "bookorbit")]
+#[test]
+fn bookorbit_overlay_suspends_and_resumes_without_a_turn_or_connection() {
+    use Event::{Sleep, Touch, Wake};
+    use sinopia_core::PixelFormat;
+    let dir = Directory::new();
+    fs::write(dir.0.join("a.epub"), EPUB).unwrap();
+    let mut library = dir.open();
+    library.enable_touch_ui();
+    library.enable_bookorbit(&dir.0, None, || panic!("unexpected connection"));
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let observer = events.clone();
+    library.on_event(move |_, anchor, cause| observer.borrow_mut().push((anchor, cause)));
+    let mut panel = Panel::default();
+    let limits = Limits {
+        format: PixelFormat::Gray8,
+        frame_bytes: 1236 * 1648,
+        ..Limits::embedded()
+    };
+    let back = Event::Command(Back);
+    let here = library
+        .run_inputs(
+            PW5,
+            FONT,
+            &limits,
+            &mut panel,
+            [
+                Touch(Tap(600, 250)),
+                Touch(Hold(1180, 1580)),
+                Sleep,
+                Touch(Tap(600, 570)),
+                Wake,
+                back,
+                Touch(Tap(1190, 1590)),
+                Touch(Tap(600, 1010)),
+                back,
+                back,
+                back,
+            ],
+        )
+        .unwrap()
+        .unwrap();
+    let events = events.borrow();
+    assert!(events.iter().all(|(anchor, _)| *anchor == here));
+    use Cause::{Close, Hidden, Open, Resume, Shown, Suspend};
+    assert_eq!(
+        events.iter().map(|e| e.1).collect::<Vec<_>>(),
+        [
+            Open, Hidden, Suspend, Resume, Shown, Hidden, Shown, Hidden, Close
+        ]
+    );
+    assert_eq!(panel.frames[2], panel.frames[3]);
+    assert_eq!(panel.frames[2], panel.frames[6]);
+    assert!(
+        FileHost::new(&dir.state())
+            .load(library.shelf().selected().unwrap().id.unwrap())
+            .unwrap()
+            .is_none()
+    );
+}

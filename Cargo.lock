@@ -1978,12 +1978,15 @@ version = "0.1.0"
 name = "sinopia-kindle"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "evdev",
  "sinopia-core",
  "sinopia-device",
  "sinopia-fonts",
+ "sinopia-kosync",
  "sinopia-reader",
  "sinopia-storage",
+ "ureq",
 ]
 
 [[package]]

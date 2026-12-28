@@ -162,6 +162,23 @@ impl Library {
         self.tools.observer = Some(Box::new(observer));
     }
 
+    #[cfg(feature = "bookorbit")]
+    pub fn enable_bookorbit(
+        &mut self,
+        books: &Path,
+        private: Option<PathBuf>,
+        notify: impl Fn() + Send + Sync + 'static,
+    ) {
+        if let Some(ui) = &mut self.ui {
+            ui.connected = true;
+            self.tools.orbit = Some(crate::bookorbit::Orbit::new(
+                books.into(),
+                private,
+                alloc::sync::Arc::new(notify),
+            ));
+        }
+    }
+
     pub fn shelf(&self) -> &EpubShelf<5> {
         &self.shelf
     }
@@ -202,6 +219,12 @@ impl Library {
         statuses: &[&'static str; 5],
     ) -> Result<(), TextError> {
         if let Some(ui) = &self.ui {
+            #[cfg(feature = "bookorbit")]
+            if let Some(orbit) = &self.tools.orbit
+                && orbit.active()
+            {
+                return orbit.draw(frame);
+            }
             return ui.draw(frame, font, &self.shelf, actions, statuses, message);
         }
         let books = self.shelf.books();
@@ -300,7 +323,6 @@ impl Library {
     fn shelf_command(&mut self, frame: &Frame, event: Event) -> Option<Command> {
         Some(match event {
             Event::Command(key) => key,
-            Event::Sleep | Event::Wake => return None,
             Event::Touch(Gesture::Swipe(Direction::Left | Direction::Up)) => Command::Down,
             Event::Touch(Gesture::Swipe(Direction::Right | Direction::Down)) => Command::Up,
             Event::Touch(gesture @ (Gesture::Tap(x, y) | Gesture::Hold(x, y))) => {
@@ -312,6 +334,7 @@ impl Library {
                     Command::Select
                 }
             }
+            _ => return None,
         })
     }
 
@@ -361,7 +384,11 @@ impl Library {
         let mut message = None;
         let mut redraw = Some(Repaint::Shelf);
         loop {
-            if let Some(screen) = pending.take() {
+            if let Some((screen, _opened)) = pending.take() {
+                #[cfg(feature = "bookorbit")]
+                if let Some(orbit) = &mut self.tools.orbit {
+                    orbit.path = Some(_opened);
+                }
                 self.tools.cover = self
                     .ui
                     .as_ref()
@@ -382,6 +409,10 @@ impl Library {
                     },
                     &mut inputs,
                 )?;
+                #[cfg(feature = "bookorbit")]
+                if let Some(orbit) = &mut self.tools.orbit {
+                    orbit.path = None;
+                }
                 self.tools.cover = None;
                 last = Some(anchor);
                 if matches!(end, End::InputEnded) {
@@ -426,12 +457,43 @@ impl Library {
                 break;
             };
             let page = self.shelf.page_number();
+            #[cfg(feature = "bookorbit")]
+            if !actions.active()
+                && let Some(orbit) = &mut self.tools.orbit
+            {
+                let change = orbit.input(event, &frame, None);
+                let handled = change != Change::None || orbit.active();
+                if let Some(path) = orbit.downloaded.take() {
+                    let books = orbit.books.clone();
+                    match Library::open_book(&books, self.tools.root(), &path) {
+                        Ok(lib) => {
+                            self.shelf = lib.shelf;
+                            actions.refresh(&self.shelf);
+                            statuses = self.statuses();
+                            if let Some(ui) = &mut self.ui {
+                                ui.downloaded();
+                                ui.refresh(&self.shelf, &self.host, limits);
+                            }
+                        }
+                        Err(_) => self
+                            .tools
+                            .orbit
+                            .as_mut()
+                            .unwrap()
+                            .failed("Saved. Reopen the library to refresh."),
+                    }
+                }
+                if handled {
+                    redraw = (change != Change::None).then_some(Repaint::Shelf);
+                    continue;
+                }
+            }
             // Shelf actions never enter the reading session or consume a book turn.
             if actions.active() {
                 let change = match event {
                     Event::Command(key) => actions.command(key, &mut self.shelf),
                     Event::Touch(gesture) => actions.touch(gesture, &frame, &mut self.shelf),
-                    Event::Sleep | Event::Wake => Change::None,
+                    _ => Change::None,
                 };
                 redraw = match (event, change) {
                     // Only Up/Down can move focus within the same action list.

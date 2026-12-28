@@ -24,7 +24,7 @@ LOCAL = {
     "sinopia": {"sinopia-device", "sinopia-appkit", "sinopia-core", "sinopia-fonts", "sinopia-reader", "sinopia-statistics", "sinopia-storage", "sinopia-kosync"},
     "sinopia-web": {"sinopia-core", "sinopia-fonts", "sinopia-reader", "sinopia-statistics", "sinopia-storage"},
     "sinopia-esp32": {"sinopia-core", "sinopia-fonts", "sinopia-reader", "sinopia-storage", "sinopia-device"},
-    "sinopia-kindle": {"sinopia-core", "sinopia-reader", "sinopia-storage", "sinopia-device"},
+    "sinopia-kindle": {"sinopia-kosync", "sinopia-core", "sinopia-reader", "sinopia-storage", "sinopia-device"},
     "sinopia-s3": {"sinopia-core", "sinopia-esp32", "sinopia-kosync"},
     "sinopia-probe": {"sinopia-core"},
     "sinopia-kosync": {"sinopia-core", "sinopia-reader"},
@@ -48,7 +48,7 @@ EXTERNAL = {
     "sinopia-storage": {"wasm-bindgen"},
     "sinopia-device": {"png", "zune-jpeg"},
     "sinopia-esp32": {"crc32fast", "zune-jpeg", "png", "qrcodegen-no-heap"},
-    "sinopia-kindle": set(),
+    "sinopia-kindle": {"ureq", "base64"},
 }
 
 
@@ -85,6 +85,9 @@ def check_package(package, paths):
         if name == "sinopia-reader" and target == "xmlparser":
             if not dep.get("optional") or dep.get("uses_default_features", True):
                 yield "sinopia-reader: keep OPDS Atom parsing opt-in and no_std"
+        if name == "sinopia-kindle" and target in ("sinopia-kosync", "ureq", "base64"):
+            if not dep.get("optional") or (target != "sinopia-kosync" and dep.get("uses_default_features", True)):
+                yield "sinopia-kindle: keep BookOrbit transport opt-in and disable external defaults"
         if name == "sinopia-s3" and target == "sinopia-kosync":
             if not dep.get("optional") or package["features"].get("default"):
                 yield "sinopia-s3: keep the BookOrbit adapter opt-in"

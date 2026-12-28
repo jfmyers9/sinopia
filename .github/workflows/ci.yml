@@ -69,7 +69,8 @@ jobs:
           python3 -B -m unittest discover -s platforms/esp32 -p 'test_verify_x4_*.py'
           python3 -B platforms/esp32/tailnet/test_reconnect.py
       - run: cargo test --locked -p sinopia-kindle --features filesystem
-      - run: cargo test --locked -p sinopia-kindle --features filesystem --example kindle_device
+      - run: cargo test --locked -p sinopia-kindle --features bookorbit
+      - run: cargo test --locked -p sinopia-kindle --features bookorbit --example kindle_device
       - run: python3 platforms/esp32/verify.py
       - run: python3 platforms/kindle/verify.py
       - run: cargo bench --locked -p sinopia --no-default-features --bench memory
@@ -87,6 +88,7 @@ jobs:
       - name: Cross-compile the Paperwhite 5 KMC package
         run: |
           rustup target add armv7-unknown-linux-musleabihf
+          rustup component add llvm-tools
           python3 -B platforms/kindle/device/build_pw5.py
 
   web:
