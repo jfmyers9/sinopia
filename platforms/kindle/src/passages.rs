@@ -1,5 +1,6 @@
-//! A page of saved passages uses at most four excerpts. The on-disk store
+//! A page of saved passages borrows four or six excerpts. The on-disk store
 //! bounds the whole book at 32 ranges and 96 UTF-8 bytes per excerpt.
+mod sheet;
 use super::{Event, filesystem::touch_ui::INSET};
 use alloc::{format, string::String, vec::Vec};
 use sinopia_core::{
@@ -7,13 +8,15 @@ use sinopia_core::{
     controls::{Change, Command, ReaderScreen, draw_list},
     touch::{self, Direction, Gesture},
 };
-use sinopia_device::annotations::{Mark, Marks, mark};
+use sinopia_device::annotations::{Filter, Mark, Marks, bookmark, highlight, mark};
 use std::path::Path;
 
 const PAGE: usize = 4;
 
 #[derive(Default)]
 pub(crate) struct Passages {
+    touch: bool,
+    filter: Filter,
     saved: Option<Marks>,
     focus: Option<usize>,
     selection: Option<sinopia_core::selection::Selection>,
@@ -23,9 +26,10 @@ pub(crate) struct Passages {
 }
 
 impl Passages {
-    pub fn load(root: &Path, screen: &mut ReaderScreen<'_>) -> Self {
+    pub fn load(root: &Path, screen: &mut ReaderScreen<'_>, touch: bool) -> Self {
         let saved = Marks::load(root, screen.reader().book_id()).ok();
         let panel = Self {
+            touch,
             saved,
             ..Self::default()
         };
@@ -47,9 +51,7 @@ impl Passages {
     }
 
     pub fn bookmark(&self, anchor: ReadingPosition) -> Option<usize> {
-        self.entries()
-            .iter()
-            .position(|m| m.start == anchor && m.end.is_none())
+        bookmark(self.entries(), anchor)
     }
 
     fn count(&self) -> usize {
@@ -81,7 +83,17 @@ impl Passages {
                 row.fill(0);
             }
             face.line(frame, 37., "Cancel", 0..w / 4, top + 59, true);
-            let hint = if sel.anchored() {
+            let hint = if self.touch && sel.anchored() && self.message.is_none() {
+                for (i, label) in ["‹ Start", "Start ›", "‹ End", "End ›"].iter().enumerate()
+                {
+                    let x = w * (2 + i) / 8;
+                    for row in frame.rows_mut().skip(top + 20).take(80) {
+                        row[x..x + 2].fill(0);
+                    }
+                    face.line(frame, 30., label, x..w * (3 + i) / 8, top + 59, true);
+                }
+                ""
+            } else if sel.anchored() {
                 "Tap the last word or save"
             } else {
                 "Tap the first word"
@@ -107,6 +119,10 @@ impl Passages {
         let Some(focus) = self.focus else {
             return Ok(false);
         };
+        if self.touch {
+            self.draw_sheet(screen, frame)?;
+            return Ok(true);
+        }
         screen.render(frame, font)?;
         if self.saved.is_none() {
             draw_list(frame, font, "Cannot read marks", &["Back"], 0)?;
@@ -121,7 +137,7 @@ impl Passages {
             };
             let label = format!(
                 "Chapter {} · {}",
-                mark.start.chapter.unwrap_or_default() + 1,
+                u64::from(mark.start.chapter.unwrap_or_default()) + 1,
                 mark.excerpt
             );
             draw_list(frame, font, &label, &["Cancel", action], focus)?;
@@ -134,12 +150,8 @@ impl Passages {
             "Bookmark page"
         }));
         for mark in self.entries().iter().skip(self.page * PAGE).take(PAGE) {
-            let kind = if mark.end.is_some() {
-                "Highlight"
-            } else {
-                "Bookmark"
-            };
-            let chapter = mark.start.chapter.unwrap_or_default() + 1;
+            let kind = mark.kind();
+            let chapter = u64::from(mark.start.chapter.unwrap_or_default()) + 1;
             rows.push(format!("{kind} {chapter} · {}", mark.excerpt));
         }
         if self.entries().len() > PAGE {
@@ -163,6 +175,17 @@ impl Passages {
             focus,
         )?;
         Ok(true)
+    }
+
+    fn jump(&mut self, screen: &mut ReaderScreen<'_>, index: usize) -> Change {
+        let anchor = self.entries()[index].start;
+        if anchor == screen.anchor() || screen.restore(anchor).unwrap_or(false) {
+            self.focus = None;
+            Change::Closed
+        } else {
+            self.message = Some("Passage unavailable");
+            Change::Redraw
+        }
     }
 
     fn toggle(&mut self, screen: &ReaderScreen<'_>) -> Option<()> {
@@ -219,18 +242,30 @@ impl Passages {
                     if !sel.anchored() {
                         return Some(Change::None);
                     }
-                    let range = sel.range();
-                    let mut start = reader.position();
-                    let end = start.byte_offset.checked_add(range.end as u64);
-                    start.byte_offset += range.start as u64;
                     let result =
-                        mark(reader, start, end).and_then(|m| self.saved.as_mut()?.add(m).ok());
+                        highlight(reader, sel).and_then(|m| self.saved.as_mut()?.add(m).ok());
                     if result.is_none() {
                         self.message = Some("Cannot save. Check for duplicates or a full list.");
                         return Some(Change::Redraw);
                     }
                     self.refresh(screen);
                 } else if x >= frame.width() / 4 {
+                    if self.touch && sel.anchored() {
+                        if self.message.take().is_some() {
+                            return Some(Change::Redraw);
+                        }
+                        let button = (0..3)
+                            .take_while(|i| x >= frame.width() * (i + 3) / 8)
+                            .count();
+                        let step = if button % 2 == 0 {
+                            sinopia_core::Input::Previous
+                        } else {
+                            sinopia_core::Input::Next
+                        };
+                        if sel.adjust(reader.page_text(), button < 2, step) {
+                            return Some(Change::Redraw);
+                        }
+                    }
                     return Some(Change::None);
                 }
             }
@@ -261,10 +296,14 @@ impl Passages {
                 return None;
             }
             self.focus = Some(0);
+            self.filter = Filter::All;
             self.page = 0;
             self.message = None;
             return Some(Change::Opened);
         };
+        if self.touch {
+            return Some(self.sheet_input(input, screen, frame));
+        }
         let n = self.count();
         let key = match input {
             Event::Command(key) => key,
@@ -331,12 +370,7 @@ impl Passages {
                 i = 1;
             }
             Select => {
-                let anchor = self.entries()[self.page * PAGE + i - 1].start;
-                if anchor == screen.anchor() || screen.restore(anchor).unwrap_or(false) {
-                    self.focus = None;
-                } else {
-                    self.message = Some("Passage unavailable");
-                }
+                return Some(self.jump(screen, self.page * PAGE + i - 1));
             }
             _ => return Some(Change::None),
         }

@@ -292,6 +292,11 @@ the excerpt with the draft margins. Tap anywhere to return to editing.
 Applying creates a per-book version 2 record using the X4 packed fields.
 Older size and version 1 records are read without migration until Apply.
 
+Tap **Saved** or swipe up for the [Paperwhite saved passages list](device/PW5.md#read-and-exit).
+The touch view shows six entries per page with type filters, counts and
+chapter labels. **Highlight** starts a two-tap selection with word-by-word
+adjustments. The compact button simulator retains four entries per page.
+
 In the button simulator, `menu` or `select` opens Aa. Use `up` and `down`
 to move between Size, Font, Margins, Line gap, Apply and Cancel. Use
 `left` and `right` to adjust a field. `select` on a field or Apply commits

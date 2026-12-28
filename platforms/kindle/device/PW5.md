@@ -57,9 +57,14 @@ justify text, hide the toolbar or change the library view.
 * Tap **Contents** or the chapter name to jump. A downward swipe starting
   away from the top edge also opens Contents. The page count is for the
   current chapter and the percentage is for the book.
-* Tap **Highlight**, tap the first and last words on the page, then **Save**.
-  Tap **Saved** or swipe up to add a bookmark or revisit a passage. Hold a
-  saved entry for removal.
+* Tap **Highlight**, then tap the first and last words on the page.
+  The arrows beside **Start** and **End** move either end by a word.
+  Tap **Save** to keep the selection or **Cancel** to discard it.
+* Tap **Saved** or swipe up to bookmark this page or start a highlight.
+  Tap **Bookmarks** or **Highlights** to filter the list. Swipe left
+  or right to page through six entries at a time. Tap an excerpt to
+  jump. Hold a row or tap **Remove…** to review it before confirming.
+  A bookmark and highlight at the same place are separate entries.
 * Tap **Aa** to edit this book. **Text** controls the face, size, weight,
   line gap, common margin and alignment. **Layout** controls the four edges,
   paragraph gap, first-line indent and hyphenation. An **Auto** edge follows

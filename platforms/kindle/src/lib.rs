@@ -339,7 +339,14 @@ impl Profile {
         let id = screen.reader().book_id();
         #[cfg(feature = "filesystem")]
         if let Some(library) = &mut context.library {
-            library.tools.passages = passages::Passages::load(library.tools.root(), &mut screen);
+            library.tools.passages = passages::Passages::load(
+                library.tools.root(),
+                &mut screen,
+                library.tools.prefs.is_some()
+                    && frame.format() == sinopia_core::PixelFormat::Gray8
+                    && frame.width() >= 900
+                    && frame.height() >= 1200,
+            );
         }
         context.present(&mut screen, frame, font, display)?;
         let mut shown = screen.anchor();

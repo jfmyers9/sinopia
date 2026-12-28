@@ -848,3 +848,105 @@ fn dictionary_taps_retry_a_failed_slot_and_cancel_a_highlight_without_saving() {
         ]
     );
 }
+
+#[path = "../../../../tests/conformance/passages.rs"]
+mod passages;
+
+#[test]
+fn saved_sheet_keeps_filtered_page_across_sleep_and_removes_only_the_selected_range() {
+    use Event::{Command, Sleep, Touch, Wake};
+    let dir = Directory::new();
+    fs::write(dir.0.join("a.epub"), EPUB).unwrap();
+    let (mut lib, limits) = paperwhite(&dir);
+    let id = lib.shelf().selected().unwrap().id.unwrap();
+    let mut expected = passages::install(&dir.state(), EPUB);
+    let trace = observe(&mut lib);
+    let mut panel = Panel::default();
+    let tap = |x, y| Touch(Tap(x, y));
+    lib.run_inputs(
+        PW5,
+        FONT,
+        &limits,
+        &mut panel,
+        [
+            tap(610, 600),
+            tap(862, 1590),
+            tap(980, 347),
+            Touch(Swipe(Direction::Left)),
+            Sleep,
+            Wake,
+            Touch(Hold(280, 500)),
+            tap(326, 1050),
+            tap(1070, 502),
+            tap(895, 1050),
+            Command(Back),
+            Command(Back),
+        ],
+    )
+    .unwrap();
+    let f = &panel.frames;
+    assert!(f[2] != f[3] && f[3] != f[4] && f[4] == f[5]);
+    assert!(f[6] != f[5] && f[7] == f[5] && f[8] == f[6]);
+    assert!(expected.pop().unwrap().end.is_some());
+    let saved = sinopia_device::annotations::Marks::load(&dir.state(), id).unwrap();
+    assert_eq!(saved.entries(), expected);
+    assert_eq!(FileHost::new(&dir.state()).load(id).unwrap(), None);
+    assert_eq!(
+        trace.borrow().iter().map(|e| e.2).collect::<Vec<_>>(),
+        [
+            Cause::Open,
+            Cause::Hidden,
+            Cause::Suspend,
+            Cause::Resume,
+            Cause::Shown,
+            Cause::Hidden,
+            Cause::Close
+        ]
+    );
+}
+
+#[test]
+fn saved_sheet_adjusts_both_edges_and_opens_the_saved_highlight() {
+    use Event::{Command, Touch};
+    let dir = Directory::new();
+    fs::write(dir.0.join("a.epub"), EPUB).unwrap();
+    let (mut lib, limits) = paperwhite(&dir);
+    let id = lib.shelf().selected().unwrap().id.unwrap();
+    let trace = observe(&mut lib);
+    let mut panel = Panel::default();
+    let tap = |x, y| Touch(Tap(x, y));
+    lib.run_inputs(
+        PW5,
+        FONT,
+        &limits,
+        &mut panel,
+        [
+            tap(610, 600),
+            tap(862, 1590),
+            tap(280, 220),
+            Touch(Swipe(Direction::Up)),
+            tap(915, 210),
+            tap(280, 75),
+            tap(800, 1590),
+            tap(375, 1590),
+            tap(500, 1590),
+            tap(1040, 1590),
+            tap(862, 1590),
+            tap(980, 347),
+            tap(330, 510),
+            Command(Back),
+            Command(Back),
+        ],
+    )
+    .unwrap();
+    let saved = sinopia_device::annotations::Marks::load(&dir.state(), id).unwrap();
+    assert_eq!(saved.entries().len(), 2);
+    assert_eq!(saved.entries()[1].excerpt, "Harbour Bell");
+    assert_eq!(
+        FileHost::new(&dir.state()).load(id).unwrap(),
+        Some(saved.entries()[1].start)
+    );
+    let causes = trace.borrow().iter().map(|e| e.2).collect::<Vec<_>>();
+    assert_eq!(causes.iter().filter(|&&c| c == Cause::Jump).count(), 1);
+    assert!(!causes.contains(&Cause::Turn));
+}
