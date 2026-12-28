@@ -10,7 +10,8 @@ mod tests;
 fn input(key: Key) -> Event {
     Event::Command(match key {
         Key::Touch(gesture) => return Event::Touch(gesture),
-        Key::Home
+        Key::Drag(..)
+        | Key::Home
         | Key::HoldHome
         | Key::Power
         | Key::Text(_)

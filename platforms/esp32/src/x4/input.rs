@@ -47,6 +47,12 @@ impl Contact {
     /// A mixed key and point cancels both.
     /// The caller owns the bus, acknowledgement and monotonic clock.
     pub fn report(&mut self, bytes: &[u8], ms: u64) -> Option<Event> {
+        self.report_mode(bytes, ms, false)
+    }
+
+    /// Preserve both points for short and diagonal handle drags. All
+    /// validation and cancellation stays identical to normal page input.
+    pub fn report_mode(&mut self, bytes: &[u8], ms: u64, selecting: bool) -> Option<Event> {
         match bytes {
             [status, ..] if status & 0x80 == 0 => return None, // no fresh sample
             [0x80, ..] => {
@@ -58,14 +64,20 @@ impl Contact {
                     }),
                     Self::Tracking {
                         first, last, since, ..
-                    } => touch::classify(
-                        WIDTH.into(),
-                        HEIGHT.into(),
-                        first,
-                        last,
-                        ms.checked_sub(since)?,
-                    )
-                    .and_then(gesture),
+                    } => {
+                        let g = touch::classify(
+                            WIDTH.into(),
+                            HEIGHT.into(),
+                            first,
+                            last,
+                            ms.checked_sub(since)?,
+                        );
+                        if selecting && !matches!(g, Some(Gesture::Tap(..) | Gesture::Hold(..))) {
+                            Some(Event::Drag(first, last))
+                        } else {
+                            g.and_then(gesture)
+                        }
+                    }
                     _ => None,
                 };
             }

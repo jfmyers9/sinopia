@@ -1,6 +1,8 @@
 //! Host adapter boundary. Only a literal loopback origin can be constructed.
+mod stats;
 use crate::{Document, Error, Local};
 use serde::{Deserialize, Serialize};
+pub use stats::*;
 use std::io::{ErrorKind, Read};
 
 pub const BODY_LIMIT: usize = 16 * 1024;
@@ -331,7 +333,7 @@ impl<S: Sender> Client<S> {
         headers.push(("x-auth-key".into(), self.key.clone()));
         let method = if payload.is_some() {
             headers.push(("content-type".into(), "application/json".into()));
-            "PUT"
+            if path == stats::PATH { "POST" } else { "PUT" }
         } else {
             "GET"
         };
@@ -350,6 +352,7 @@ impl<S: Sender> Client<S> {
             .map_err(Error::Transport)?;
         match response.status {
             200 => (),
+            201 if method == "POST" => (),
             401 | 403 => return Err(Error::Credentials),
             409 | 412 => return Err(Error::Changed),
             202 => return Err(Error::Pending),

@@ -95,6 +95,12 @@ fn repeated_large_lookup_cancels_sleeps_and_recovers_at_the_same_passage() {
         }
         let pixels = reader.app().frame().pixels().as_ptr();
         send(&mut reader, &mut panel, GREEN, 1);
+        send(
+            &mut reader,
+            &mut panel,
+            Event::Touch(sinopia_core::touch::Gesture::Tap(75, 120)),
+            1,
+        );
         send(&mut reader, &mut panel, SECOND_ROW, 1);
         let hidden = reader.app().session().tools().totals();
         assert_eq!(hidden.turns, turns);

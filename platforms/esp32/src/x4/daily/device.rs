@@ -216,7 +216,7 @@ impl Panel {
 }
 
 const ROUTE: &str = "Sinopia/x4route.txt";
-fn enabled(root: &Path, device: [u8; 6]) -> io::Result<bool> {
+pub(super) fn enabled(root: &Path, device: [u8; 6]) -> io::Result<bool> {
     let path = root.join(ROUTE);
     // Only the current, complete file can enable private networking. An
     // interrupted toggle must never resurrect the previous "on" backup.
@@ -476,7 +476,7 @@ impl Reader<'_> {
             }
             Item::Dictionary => {
                 let mut choices = Panel::new(Page::Dictionary)?;
-                choices.choice(Item::Lookup(true), "Hold word to look up", self.lookup)?;
+                choices.choice(Item::Lookup(true), "Hold to select text", self.lookup)?;
                 choices.choice(Item::Lookup(false), "Disable long press", !self.lookup)?;
                 self.show(panel, host, View::Device(choices))
             }

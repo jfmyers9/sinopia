@@ -21,6 +21,7 @@ const CLEAR: [u8; 3] = [0x81, 0x4e, 0];
 pub(super) struct Touch {
     bus: Hardware,
     contact: Contact,
+    pub(super) selecting: bool,
     failures: u8,
     retry_at: u64,
     // Never perform I/O inside the polling or keyboard refresh loops.
@@ -145,6 +146,7 @@ impl Touch {
                     return Ok(Self {
                         bus,
                         contact: Contact::Idle,
+                        selecting: false,
                         failures: 0,
                         #[cfg(feature = "x4-daily")]
                         retry_started: false,
@@ -224,6 +226,6 @@ impl Touch {
             .inspect_err(|_| self.contact = Contact::Blocked)?;
         // QY DTM2 wire order already matches portrait (x, y). Contact
         // checks the raw coordinates before classifying the release.
-        Ok(self.contact.report(&report, now))
+        Ok(self.contact.report_mode(&report, now, self.selecting))
     }
 }

@@ -51,6 +51,86 @@ impl Channel<'_> {
             .map_err(|error| self.failure(error))
     }
 
+    pub(super) fn upload_time(
+        &self,
+        form: &Form,
+        root: &Path,
+        path: &Path,
+        book: BookId,
+        device: [u8; 6],
+    ) -> Result<Outcome, Outcome> {
+        use sinopia_core::{EpubLimits, Publication, xpointer};
+        use sinopia_esp32::x4::time_log::Batch;
+        use sinopia_kosync::{Document, MAX_PAGE_EVENTS, PageEvent};
+
+        let Some(batch) =
+            Batch::load(root, book, MAX_PAGE_EVENTS).map_err(|_| Outcome::TimeStorage)?
+        else {
+            return Ok(Outcome::TimeEmpty);
+        };
+        let cancel = || self.cancelled();
+        let document = {
+            let file = File::open(path).map_err(|_| Outcome::NoBook)?;
+            let source = FileSource(RefCell::new(file));
+            let publication = Publication::with_limits(
+                xpointer::bounded(&source, &cancel),
+                EpubLimits::embedded(),
+            )
+            .map_err(|_| Outcome::NoBook)?;
+            if publication.book_id() != book {
+                return Err(Outcome::Changed);
+            }
+            drop(publication);
+            Document::fingerprint_at(&source, cancel).map_err(|_| Outcome::NoBook)?
+        };
+        let mut events = Vec::new();
+        events
+            .try_reserve_exact(batch.events().len())
+            .map_err(|_| Outcome::Busy)?;
+        for e in batch.events() {
+            events.push(PageEvent {
+                start_time: e.start,
+                duration_seconds: e.seconds,
+                page: e.permille,
+                total_pages: 1000,
+            });
+        }
+        if cancel() {
+            return Err(Outcome::TimePending);
+        }
+        let (_, _, _, user, key) = form.fields();
+        let mut http = Http::new(self, form, false);
+        http.stats = true;
+        let mut client = Client::loopback(
+            http,
+            1,
+            sinopia_kosync::Service::BookOrbit,
+            user,
+            key,
+            "Sinopia X4 Pro",
+            &label(device),
+        )
+        .map_err(|_| Outcome::Credentials)?;
+        client
+            .upload_page_stats(&document, &events)
+            .map_err(|err| match err {
+                Error::Credentials => Outcome::Credentials,
+                Error::WrongDocument => Outcome::TimeUnmatched,
+                Error::Http(404 | 405) => Outcome::TimeUnsupported,
+                _ => Outcome::TimePending,
+            })?;
+        if cancel() {
+            return Err(Outcome::TimePending);
+        }
+        let more = batch.more();
+        batch.acknowledge().map_err(|_| Outcome::TimeStorage)?;
+        Ok(if more {
+            Outcome::TimeMore
+        } else {
+            Outcome::TimeSent
+        })
+    }
+
     pub(super) fn review(
         &self,
         form: Box<Form>,
@@ -204,7 +284,8 @@ impl Offer {
                 );
                 attempted = matches!(
                     result,
-                    Ok(manual::Outcome::Published { .. }) | Err(TransferError::Unverified(_))
+                    Ok(manual::Outcome::Published { .. } | manual::Outcome::Unchanged)
+                        | Err(TransferError::Unverified(_))
                 );
                 Ok(result)
             },

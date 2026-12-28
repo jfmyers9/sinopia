@@ -107,6 +107,22 @@ impl Tools {
         font: &[u8],
     ) -> Change {
         let change = self.route_touch(gesture, reader, frame, font);
+        self.start_pending(reader, change)
+    }
+
+    pub fn define_selection(
+        &mut self,
+        reader: &TextReader<'_>,
+        selection: &sinopia_core::selection::Selection,
+    ) -> Change {
+        if self.active() || self.overlay.open_selection(reader, selection) != Change::Opened {
+            return Change::None;
+        }
+        self.panel = Panel::dictionary(&self.lexicon);
+        self.start_pending(reader, Change::Opened)
+    }
+
+    fn start_pending(&mut self, reader: &TextReader<'_>, change: Change) -> Change {
         // Collapse a short lookup into the frame already requested by a
         // hold or source tap. Keep Opened so visibility changes exactly once.
         // Ignored gestures on the checking panel must never advance a job.

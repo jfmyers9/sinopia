@@ -1,8 +1,6 @@
 //! A note is transient. Keep the last acknowledged book frame intact under
 //! the sheet, including the footer, so closing cannot move the passage.
-use super::{
-    App, Display, Event, Frame, Host, Input, Reader, Result, State, View, frame, io, menu,
-};
+use super::{App, Display, Event, Frame, Host, Input, Reader, Result, State, View, io, menu};
 use alloc::boxed::Box;
 use core::cell::Cell;
 use sinopia_core::{ReadingPosition, touch::Gesture};
@@ -13,13 +11,7 @@ use sinopia_reader::notes::{Action, Panel};
 pub(super) type Hit = Cell<Option<(Input, Option<Box<Panel>>)>>;
 
 pub(super) fn draw(note: &mut Panel, frame: &mut Frame, app: &App<'_>) {
-    let page = app.frame();
-    for (row, source) in frame
-        .rows_mut()
-        .zip(page.pixels().chunks_exact(page.stride()))
-    {
-        row.copy_from_slice(source);
-    }
+    super::copy_page(frame, app);
     let reader = app.session().reader();
     note.draw(frame, reader);
 }
@@ -38,8 +30,11 @@ impl Reader<'_> {
 
     pub(super) fn reading_menu(&self, host: &mut impl Host) -> menu::Menu {
         let session = self.app.session();
-        menu::Menu::new(host.reviewer().is_some())
-            .links(session.reader().page_may_have_links(), session.can_return())
+        let worker = host.reviewer();
+        let mut menu = menu::Menu::new(worker.is_some())
+            .links(session.reader().page_may_have_links(), session.can_return());
+        menu.reading_time = worker.is_some_and(|w| w.supports_reading_time());
+        menu
     }
 
     pub(super) fn open_note(
@@ -48,24 +43,10 @@ impl Reader<'_> {
         host: &impl Host,
         mut note: Box<Panel>,
     ) -> Result<bool> {
-        if let Some(overlay) = &mut self.overlay {
-            // Reuse the menu frame. Do not arm Go to on a rejected preview.
-            draw(&mut note, &mut overlay.frame, &self.app);
-            panel.present(&overlay.frame)?;
-            overlay.view = View::Note(note);
-        } else {
-            let mut image = frame(host)?;
-            draw(&mut note, &mut image, &self.app);
-            panel.present(&image)?;
-            self.app.step(panel, Event::Sleep, &super::LABELS)?;
-            self.overlay = Some(super::Overlay {
-                view: View::Note(note),
-                frame: image,
-                from_home: false,
-                shortcut: super::Shortcut::None,
-            });
-        }
-        Ok(false)
+        self.show_on_page(panel, host, |frame, app| {
+            draw(&mut note, frame, app);
+            Ok(View::Note(note))
+        })
     }
 
     pub(super) fn note_input(

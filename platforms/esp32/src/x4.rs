@@ -7,6 +7,8 @@ pub mod input;
 pub mod light;
 pub mod menu;
 mod profile;
+#[cfg(feature = "catalog")]
+pub mod time_log;
 
 /// Share the bundled reader font with device overlays.
 pub const UI_FONT: &[u8] = crate::FONT;
@@ -58,6 +60,8 @@ pub const SHELF_LABELS: ShelfLabels = ShelfLabels {
 pub enum Event {
     Button(Button),
     Touch(Gesture),
+    /// Both portrait points from a released selection handle.
+    Drag((u16, u16), (u16, u16)),
     /// Dedicated Home pad held and released. Only the daily reader handles it.
     HoldHome,
     Sleep,
@@ -234,7 +238,7 @@ impl<'a> App<'a> {
             Event::Poll if self.session.tools().loading() => {
                 self.session.poll_tools(&mut self.frame, display)?;
             }
-            Event::Poll | Event::HoldHome => {}
+            Event::Poll | Event::HoldHome | Event::Drag(..) => {}
         }
         self.state = State::Awake;
         Ok(())

@@ -213,6 +213,9 @@ fn read(
         // Keep touch and the fallback key debouncer at their normal rate.
         let fresh = if !serial || now >= next_input {
             next_input = now.saturating_add(Buttons::POLL_MS);
+            if let Some(device) = &mut board.touch {
+                device.selecting = reader.selecting();
+            }
             sample(&mut board.touch)
         } else {
             None
@@ -279,7 +282,7 @@ fn read(
                 &reader,
                 match action {
                     Input::Reader(Event::Button(_)) => "button",
-                    Input::Reader(Event::Touch(_)) => "touch",
+                    Input::Reader(Event::Touch(_) | Event::Drag(..)) => "touch",
                     Input::Reader(Event::HoldHome) => "home-hold",
                     Input::Reader(_) => "poll",
                     Input::Home => "home",

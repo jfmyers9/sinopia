@@ -674,3 +674,125 @@ mod memory;
 
 #[path = "manual/wrapped.rs"]
 mod wrapped;
+
+#[test]
+fn bookorbit_normalization_can_confirm_agreement_but_never_authorship() {
+    for (service, first, device, id, time, pointer, fraction, agrees) in [
+        (
+            Service::BookOrbit,
+            true,
+            "web",
+            "bookorbit-web",
+            127,
+            LOCAL,
+            0.5612,
+            true,
+        ),
+        (
+            Service::BookOrbit,
+            false,
+            "Sinopia",
+            "local",
+            120,
+            LOCAL,
+            EXPECTED_FRACTION,
+            true,
+        ),
+        (
+            Service::KoSync,
+            true,
+            "web",
+            "bookorbit-web",
+            127,
+            LOCAL,
+            0.5612,
+            false,
+        ),
+        (
+            Service::BookOrbit,
+            false,
+            "web",
+            "bookorbit-web",
+            127,
+            LOCAL,
+            0.5612,
+            false,
+        ),
+        (
+            Service::BookOrbit,
+            true,
+            "web",
+            "bookorbit-web",
+            127,
+            REMOTE,
+            0.5612,
+            false,
+        ),
+        (
+            Service::BookOrbit,
+            true,
+            "web",
+            "bookorbit-web",
+            127,
+            LOCAL,
+            0.5,
+            false,
+        ),
+        (
+            Service::BookOrbit,
+            true,
+            "web",
+            "bookorbit-web",
+            300,
+            LOCAL,
+            0.5612,
+            false,
+        ),
+        (
+            Service::BookOrbit,
+            true,
+            "web",
+            "other",
+            127,
+            LOCAL,
+            0.5612,
+            false,
+        ),
+    ] {
+        let here = Anchor {
+            modified: 123,
+            ..anchor()
+        };
+        let prior = || {
+            if first {
+                response(200, json!({}))
+            } else {
+                record(REMOTE, 10)
+            }
+        };
+        let mut fake = Fake::default();
+        fake.replies.extend([
+            prior(),
+            prior(),
+            receipt(),
+            response(
+                200,
+                json!({
+                    "document":DIGEST,"progress":pointer,"percentage":fraction,"device":device,
+                    "device_id":id,"timestamp":time
+                }),
+            ),
+        ]);
+        let mut c = client(&mut fake, service);
+        let review = c.manual_at(&Card::tide(), here, || false).unwrap();
+        assert_eq!(
+            review.confirm(Publish, &Card::tide(), || Some(here), || false),
+            if agrees {
+                Ok(Outcome::Unchanged)
+            } else {
+                Err(Unverified(Error::Changed))
+            }
+        );
+        assert_eq!(fake.methods(), ["GET", "GET", "PUT", "GET"]);
+    }
+}

@@ -405,6 +405,13 @@ An explicit jump saves the new position after the panel accepts it.
 Use **Jump back** in the chapter panel to return to an earlier passage.
 The return history belongs to this open book and resets on cold wake.
 
+**Select text.** Hold a word for half a second, then lift your finger.
+Drag either handle to another word on this page. The display updates on
+release. The filled handle moves one word with each press of Previous or
+Next. Tap the other handle to switch. Choose **Define** to look up the
+selection, **Highlight** to save it or **Cancel** to return to the page.
+Holding Next saves and holding Previous cancels.
+
 **Saved passages.** Tap page center → **Bookmarks**. Choose **Bookmark
 page** or **Highlight text**. Tap the first and last words on the page.
 Use the arrows beside **Start** and **End** to move either boundary by a
@@ -467,9 +474,9 @@ entries, reads up to 4 MiB and keeps up to four usable faces (1.5 MiB
 each, 2 MiB total). A missing font falls back to the built-in serif.
 Font files stay on the card. No custom fonts ship in the app.
 
-Hold a word in the book to [look it up](../../docs/dictionaries.md)
+Hold a word and tap **Define** to [look it up](../../docs/dictionaries.md)
 without leaving the page. Choose **Full entry** to read more or **Change word** to adjust the selection. **Home → Settings → Dictionaries** shows the
-installed count and lets you turn long-press lookup on or off.
+installed count and lets you turn long-press selection on or off.
 
 **Frontlight and battery.** The frontlight illuminates the page in dim
 rooms. Double-tap the Home pad within 400 ms to toggle the light.

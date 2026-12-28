@@ -36,6 +36,8 @@ impl Confirmation {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {
+    /// Exact agreement, including a BookOrbit read-back with normalized metadata.
+    /// Does not attribute a write to this client.
     Unchanged,
     /// The caller still has to present the page and acknowledge its save.
     RestoreCandidate {
@@ -378,11 +380,12 @@ impl<S: Sender> Review<'_, S> {
                     .ok_or(Error::ReviewOnly)?
                     .into_owned()
                     .pointer;
+                let first = self.snapshot.remote.is_none();
                 drop(self.snapshot.remote);
                 drop(self.snapshot.incoming);
                 let mut outgoing = self.snapshot.local;
                 outgoing.modified = timestamp;
-                publish(self.client, &outgoing, &pointer, &cancelled)
+                publish(self.client, &outgoing, &pointer, first, &cancelled)
                     .map_err(TransferError::Unverified)
             }
         }
@@ -393,6 +396,7 @@ fn publish(
     client: &mut Client<impl Sender>,
     local: &Local,
     pointer: &str,
+    first: bool,
     cancelled: &impl Fn() -> bool,
 ) -> Result<Outcome, Error> {
     let receipt = client.put(local, pointer);
@@ -401,11 +405,30 @@ fn publish(
     let record = client.get(&local.document);
     check(cancelled)?;
     let record = record?.ok_or(Error::Changed)?;
-    if record.progress.as_deref() != Some(pointer)
-        || record.timestamp != Some(timestamp)
-        || record.device_id.as_deref() != Some(client.identity.device_id.as_str())
-    {
+    if record.progress.as_deref() != Some(pointer) {
         return Err(Error::Changed);
     }
-    Ok(Outcome::Published { timestamp })
+    let own = record.device_id.as_deref() == Some(client.identity.device_id.as_str());
+    if own && record.timestamp == Some(timestamp) {
+        return Ok(Outcome::Published { timestamp });
+    }
+    // BookOrbit can insert the shared row just after the device row on
+    // first save and serve that same XPointer as "web". It also clamps a
+    // fast device clock on storage but echoes the submitted time in the PUT
+    // receipt. Report agreement only, never verified authorship. Require
+    // the complete pointer, matching fraction and a plausible server time.
+    if client.identity.service == Service::BookOrbit
+        && timestamp == local.modified
+        && record
+            .timestamp
+            .is_some_and(|t| t != 0 && t.abs_diff(timestamp) <= 120)
+        && (record.percentage - local.whole_book_fraction).abs() <= 0.000051
+        && ((first
+            && record.device.as_deref() == Some("web")
+            && record.device_id.as_deref() == Some("bookorbit-web"))
+            || (own && record.timestamp < Some(timestamp)))
+    {
+        return Ok(Outcome::Unchanged);
+    }
+    Err(Error::Changed)
 }

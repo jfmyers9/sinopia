@@ -87,16 +87,20 @@ impl<D: Display<Error = io::Error>> panel::Transport for Panel<'_, D> {
 /// Feed the first and last native contact coordinates to the same decoder
 /// as the S3. The window has already excluded cancelled and stale contacts.
 pub(crate) fn contact(start: (u16, u16), end: (u16, u16), ms: u64) -> Option<Gesture> {
+    match release(start, end, ms, false) {
+        Some(Event::Touch(gesture)) => Some(gesture),
+        _ => None,
+    }
+}
+
+fn release(start: (u16, u16), end: (u16, u16), ms: u64, selecting: bool) -> Option<Event> {
     let mut contact = input::Contact::default();
     for (x, y) in [start, end] {
         let [xl, xh] = x.to_le_bytes();
         let [yl, yh] = y.to_le_bytes();
         contact.report(&[0x81, 0, xl, xh, yl, yh, 1, 0, 0], 0);
     }
-    match contact.report(&[0x80], ms) {
-        Some(Event::Touch(gesture)) => Some(gesture),
-        _ => None,
-    }
+    contact.report_mode(&[0x80], ms, selecting)
 }
 
 /// A host page click represents a complete, debounced press and release.
@@ -210,6 +214,12 @@ pub(crate) fn daily(
             Key::Power | Key::Sleep => Input::Sleep,
             Key::Menu => Input::Settings,
             Key::Touch(g) => Input::Reader(Event::Touch(g)),
+            Key::Drag(start, end) => {
+                let Some(event) = release(start, end, 0, reader.selecting()) else {
+                    continue;
+                };
+                Input::from_touch(event)
+            }
             Key::Connect | Key::Text(_) | Key::Erase => {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,

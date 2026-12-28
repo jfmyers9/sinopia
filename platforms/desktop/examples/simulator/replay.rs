@@ -37,6 +37,20 @@ pub fn parse(script: &str) -> io::Result<Vec<Key>> {
     let mut keys = Vec::new();
     for key in script.split_whitespace() {
         keys.push(match key {
+            drag if drag.starts_with("drag:") => {
+                let mut coords = drag[5..].split(',');
+                let mut coord = || {
+                    coords
+                        .next()
+                        .and_then(|c| c.parse::<u16>().ok())
+                        .ok_or_else(|| invalid("Expected drag:x,y,x,y"))
+                };
+                let points = Key::Drag((coord()?, coord()?), (coord()?, coord()?));
+                if coords.next().is_some() {
+                    return Err(invalid("Expected drag:x,y,x,y"));
+                }
+                points
+            }
             "up" => Key::Up,
             "down" => Key::Down,
             "left" => Key::Left,
@@ -170,9 +184,9 @@ pub fn drive(
     if device != Device::X4Daily
         && keys
             .iter()
-            .any(|k| matches!(k, Key::Home | Key::HoldHome | Key::Power))
+            .any(|k| matches!(k, Key::Home | Key::HoldHome | Key::Power | Key::Drag(..)))
     {
-        return Err(invalid("Home and Power require x4-daily"));
+        return Err(invalid("Home, Power and drag require x4-daily"));
     }
     if !matches!(device, Device::X4Pro | Device::X4Daily)
         && keys.iter().any(|k| matches!(k, Key::Sleep | Key::Wake))
@@ -182,6 +196,7 @@ pub fn drive(
     if keys.iter().any(|key| {
         matches!(key,
         Key::Touch(Gesture::Tap(x,y) | Gesture::Hold(x,y)) if *x>=width || *y>=height)
+        || matches!(key, Key::Drag((x,y),(a,b)) if *x>=width || *y>=height || *a>=width || *b>=height || (x.abs_diff(*a)<=10 && y.abs_diff(*b)<=10))
     }) {
         return Err(invalid("Touch is outside the simulated panel"));
     }
@@ -251,6 +266,42 @@ mod tests {
                     play(device, card.path(), vec![Key::Touch(point)], None, None).unwrap_err();
                 assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
             }
+        }
+    }
+
+    #[test]
+    fn daily_drag_and_keys_save_a_range_without_turning() {
+        let card = tempfile::tempdir().unwrap();
+        crate::card::prepare(card.path(), None).unwrap();
+        let steps = parse(
+            "select select down hold:110,50 drag:170,65,225,50 drag:86,30,45,50 down tap:216,120",
+        )
+        .unwrap();
+        play(Device::X4Daily, card.path(), steps, None, None).unwrap();
+        let state = card.path().join("Sinopia");
+        assert_eq!(
+            fs::read_to_string(state.join("9ad7e5a436520384.position")).unwrap(),
+            "2:1:0"
+        );
+        let path = fs::read_dir(state.join("annotations"))
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        assert!(
+            fs::read(path)
+                .unwrap()
+                .windows(10)
+                .any(|s| s == b"Green Buoy")
+        );
+        assert!(parse("drag:10,50,200").is_err());
+        assert!(parse("drag:10,50,200,20,30").is_err());
+        for (profile, token) in [
+            (Device::X4Daily, "drag:10,50,480,70"),
+            (Device::X4Pro, "drag:10,50,140,70"),
+        ] {
+            assert!(play(profile, card.path(), parse(token).unwrap(), None, None).is_err());
         }
     }
 

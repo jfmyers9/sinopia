@@ -203,25 +203,116 @@ fn definition_to_highlight_cancel_and_save_preserves_word_and_anchor() {
     fs::write(root.join("clock.epub"), card::EPUB).unwrap();
     let state = root.join("Sinopia");
     fs::create_dir(&state).unwrap();
-    fs::write(state.join("dictionary.ifo"),"StarDict's dict ifo file\nversion=3.0.0\nbookname=Marine\nwordcount=1\nidxfilesize=14\nsametypesequence=m\n").unwrap();
-    fs::write(state.join("dictionary.idx"), b"green\0\0\0\0\0\0\0\0\x05").unwrap();
-    fs::write(state.join("dictionary.dict"), b"Color").unwrap();
+    fs::write(state.join("dictionary.ifo"),"StarDict's dict ifo file\nversion=3.0.0\nbookname=Marine\nwordcount=2\nidxfilesize=33\nsametypesequence=m\n").unwrap();
+    fs::write(
+        state.join("dictionary.idx"),
+        b"green\0\0\0\0\0\0\0\0\x05green buoy\0\0\0\0\x05\0\0\0\x06",
+    )
+    .unwrap();
+    fs::write(state.join("dictionary.dict"), b"ColorMarker").unwrap();
     let mut p = Panel::default();
     let mut r = boot(root, &mut p);
     run(&mut r, &mut p, &[SELECT, SELECT, NEXT]);
     let anchor = r.app().session().displayed();
     let pixels = p.0;
     let lookup = Input::Reader(Event::Touch(Gesture::Hold(110, 50)));
-    for done in [tap(40, 774), tap(433, 774)] {
-        run(&mut r, &mut p, &[lookup, tap(240, 750), done]);
+    for done in [tap(350, 120), tap(200, 120)] {
+        run(&mut r, &mut p, &[lookup, tap(75, 120), tap(240, 750), done]);
         assert!(r.reading());
         assert_eq!(r.app().session().displayed(), anchor);
         assert_eq!(r.app().session().tools().totals().turns, 1);
-        if done == tap(40, 774) {
+        if done == tap(350, 120) {
             assert_eq!(p.0, pixels);
             assert!(stored(root, &r).entries().is_empty());
         }
     }
     assert_eq!(stored(root, &r).entries()[0].excerpt, "Green");
     assert_ne!(p.0, pixels);
+    // Multiword lookup must carry the full phrase back to the toolbar.
+    run(&mut r, &mut p, &[lookup, NEXT, tap(75, 120), tap(240, 750)]);
+    assert!(r.selecting());
+    send(&mut r, &mut p, tap(200, 120));
+    assert!(r.reading());
+    assert!(
+        stored(root, &r)
+            .entries()
+            .iter()
+            .any(|m| m.excerpt == "Green Buoy")
+    );
+    assert_eq!(r.app().session().displayed(), anchor);
+}
+
+#[test]
+fn floating_toolbar_both_handles_keys_cancel_rejected_refresh_and_save() {
+    let card = card::Card::new();
+    let root = &card.0;
+    fs::write(root.join("clock.epub"), card::EPUB).unwrap();
+    let mut panel = Panel::default();
+    let mut r = boot(root, &mut panel);
+    run(&mut r, &mut panel, &[SELECT, SELECT, NEXT]);
+    let page = panel.0;
+    let anchor = r.app().session().displayed();
+    let hold = Input::Reader(Event::Touch(Gesture::Hold(110, 50)));
+    let previous = Input::Reader(Event::Button(Button::Page(Page::Previous)));
+    let drag = |a, b| Input::Reader(Event::Drag(a, b));
+    panel.1 = true;
+    assert!(r.step(&mut panel, hold, &mut Offline).is_err());
+    assert!(r.reading());
+    send(&mut r, &mut panel, hold);
+    assert!(r.selecting());
+    let word = panel.0;
+    assert_ne!(word, page);
+    assert!(!r.is_page_turn(NEXT));
+    // A diagonal motion away from the handles never turns the page.
+    send(&mut r, &mut panel, drag((330, 320), (55, 550)));
+    assert_eq!(panel.0, word);
+    // A rejected redraw must not move either the hit targets or the selection.
+    panel.1 = true;
+    assert!(
+        r.step(&mut panel, drag((170, 65), (184, 185)), &mut Offline)
+            .is_err()
+    );
+    assert_eq!(panel.0, word);
+    send(&mut r, &mut panel, tap(350, 120));
+    assert!(r.reading());
+    assert_eq!(panel.0, page);
+    assert!(stored(root, &r).entries().is_empty());
+    // Select The Green Buoy, contract the start and the end independently.
+    run(
+        &mut r,
+        &mut panel,
+        &[
+            hold,
+            drag((170, 65), (225, 50)),
+            drag((86, 30), (45, 50)),
+            NEXT,
+            tap(248, 65),
+            previous,
+        ],
+    );
+    assert_eq!(panel.0, word);
+    run(&mut r, &mut panel, &[NEXT, tap(216, 120)]);
+    let marks = stored(root, &r);
+    assert_eq!(marks.entries().len(), 1);
+    let mark = &marks.entries()[0];
+    assert_eq!(mark.excerpt, "Green Buoy");
+    assert_eq!(mark.start.byte_offset, anchor.unwrap().byte_offset + 4);
+    assert_eq!(mark.end, Some(mark.start.byte_offset + 10));
+    let saved_page = panel.0;
+    assert_ne!(saved_page, page);
+    // Drag across lines. The toolbar follows the far edge below the range.
+    run(
+        &mut r,
+        &mut panel,
+        &[hold, drag((170, 65), (184, 185)), tap(350, 245)],
+    );
+    assert_eq!(panel.0, saved_page);
+    assert_eq!(stored(root, &r).entries().len(), 1);
+    assert_eq!(r.app().session().displayed(), anchor);
+    assert_eq!(r.app().session().tools().totals().turns, 1);
+    assert!(r.reading());
+    drop(r);
+    let r = boot(root, &mut panel);
+    assert_eq!(panel.0, saved_page);
+    assert_eq!(r.app().session().displayed(), anchor);
 }

@@ -566,3 +566,76 @@ mod bounded;
 
 #[path = "protocol/compare.rs"]
 mod compare;
+
+#[test]
+fn reading_time_is_bookorbit_only_and_requires_a_complete_receipt() {
+    let doc = Document::fingerprint(Cursor::new(BOOK)).unwrap();
+    let page = PageEvent {
+        page: 124,
+        total_pages: 1000,
+        start_time: 1_800_000_000,
+        duration_seconds: 35,
+    };
+    let mut fake = Fake::default();
+    fn client(fake: &mut Fake) -> Client<&mut Fake> {
+        Client::loopback(
+            fake,
+            1,
+            Service::BookOrbit,
+            "reader",
+            "key",
+            "Sinopia X4 Pro",
+            "x4-1234",
+        )
+        .unwrap()
+    }
+    assert_eq!(
+        fake.client(Service::KoSync, [])
+            .upload_page_stats(&doc, &[page]),
+        Err(Error::InvalidLocal)
+    );
+    assert_eq!(
+        client(&mut fake).upload_page_stats(&doc, &[page; MAX_PAGE_EVENTS + 1]),
+        Err(Error::InvalidLocal)
+    );
+    assert!(fake.sent.is_empty());
+    fake.replies
+        .push_back(response(201, json!({"results":[],"unmatched":[DIGEST]})));
+    assert_eq!(
+        client(&mut fake).upload_page_stats(&doc, &[page]),
+        Err(Error::WrongDocument)
+    );
+    fake.sent.clear();
+    for (code, hash, n, d, time, ok) in [
+        (201, DIGEST, 1, 0, page.start_time, true),
+        (200, DIGEST, 0, 1, page.start_time, true),
+        (200, DIGEST, 1, 1, page.start_time, false),
+        (201, DIGEST, 0, 0, page.start_time, false),
+        (201, DIGEST, 1, 0, 1, false),
+        (201, "wrong", 1, 0, page.start_time, false),
+        (202, DIGEST, 1, 0, page.start_time, false),
+    ] {
+        fake.replies.push_back(response(code,json!({"results":[{"hash":hash,"accepted":n,"duplicates":d,"watermark":time}],"unmatched":[]})));
+        assert_eq!(
+            client(&mut fake).upload_page_stats(&doc, &[page]).is_ok(),
+            ok
+        );
+        let mut request = fake.sent.pop().unwrap();
+        assert_eq!(page_stats_request(&request), Some(DIGEST));
+        assert!(progress_put(&request).is_none());
+        assert_eq!(
+            request.url,
+            "http://127.0.0.1:1/api/v1/koreader/plugin/page-stats"
+        );
+        let body: Value = serde_json::from_slice(&request.body).unwrap();
+        assert_eq!(
+            body["books"][0]["events"][0],
+            json!({"startTime":1800000000,"durationSeconds":35,"page":124,"totalPages":1000})
+        );
+        request.method = "PUT";
+        assert!(page_stats_request(&request).is_none());
+        request.method = "POST";
+        request.url.push_str("/other");
+        assert!(page_stats_request(&request).is_none());
+    }
+}

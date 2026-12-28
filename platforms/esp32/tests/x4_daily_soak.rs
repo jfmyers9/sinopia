@@ -129,6 +129,8 @@ impl Passage {
             panel,
             Input::Reader(Event::Touch(Gesture::Hold(110, 50))),
         );
+        assert!(reader.selecting());
+        send(reader, panel, tap(75, 120));
         assert!(reader.app().session().tools().active());
         assert!(!reader.loading());
         send(reader, panel, tap(240, 400));

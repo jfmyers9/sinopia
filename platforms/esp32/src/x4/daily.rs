@@ -9,12 +9,15 @@ pub mod diagnostics;
 mod marks;
 mod notes;
 mod reading;
+mod selection;
 mod statistics;
 mod usb;
 use crate::sdcard::appearance;
 pub(crate) mod footer;
 mod home;
 mod review;
+#[cfg(feature = "catalog")]
+mod time;
 mod transfer;
 use super::connect;
 use alloc::boxed::Box;
@@ -83,6 +86,16 @@ pub trait Host {
     }
 }
 
+fn copy_page(frame: &mut Frame, app: &App<'_>) {
+    let page = app.frame();
+    for (row, source) in frame
+        .rows_mut()
+        .zip(page.pixels().chunks_exact(page.stride()))
+    {
+        row.copy_from_slice(source);
+    }
+}
+
 fn frame(host: &impl Host) -> Result<Frame> {
     let frame = Frame::with_format(480, 800, PixelFormat::Mono1, 48_000)?;
     host.check_frame(frame.pixels())?;
@@ -99,6 +112,7 @@ enum View {
     Home(home::Home),
     Statistics(Box<statistics::Panel>),
     Marks(Box<marks::Panel>),
+    Selection(Box<selection::Panel>),
     #[cfg(feature = "catalog")]
     Catalog(Box<catalog::Browser>),
     Menu(menu::Menu),
@@ -108,6 +122,8 @@ enum View {
     Setup(Box<connect::Form>),
     Checking(review::Pending),
     Review(transfer::Menu),
+    #[cfg(feature = "catalog")]
+    ReadingTime(time::Menu),
     Result(Outcome),
     Light(settings::Settings, Option<(u8, bool)>),
     Warning(&'static str),
@@ -455,6 +471,33 @@ impl<'a> Reader<'a> {
         self.show(panel, host, View::Setup(Box::new(form)))
     }
 
+    /// Draw over the acknowledged page, retaining its links, saved
+    /// underlines and footer. Only arm targets after a successful refresh.
+    fn show_on_page(
+        &mut self,
+        panel: &mut impl Display<Error = io::Error>,
+        host: &impl Host,
+        draw: impl FnOnce(&mut Frame, &App<'_>) -> Result<View>,
+    ) -> Result<bool> {
+        if let Some(overlay) = &mut self.overlay {
+            let view = draw(&mut overlay.frame, &self.app)?;
+            panel.present(&overlay.frame)?;
+            overlay.view = view;
+        } else {
+            let mut image = frame(host)?;
+            let view = draw(&mut image, &self.app)?;
+            panel.present(&image)?;
+            self.app.step(panel, Event::Sleep, &LABELS)?;
+            self.overlay = Some(Overlay {
+                view,
+                frame: image,
+                from_home: false,
+                shortcut: Shortcut::None,
+            });
+        }
+        Ok(false)
+    }
+
     fn show(
         &mut self,
         panel: &mut impl Display<Error = io::Error>,
@@ -507,6 +550,7 @@ impl<'a> Reader<'a> {
                     passage,
                 )?
             }
+            View::Selection(s) => s.draw(&mut overlay.frame, &self.app)?,
             View::Marks(marks) => marks.draw(&mut overlay.frame, self.app.session().reader())?,
             View::Usb(usb) => usb.draw(&mut overlay.frame, self.root)?,
             View::Device(menu) => menu.draw(&mut overlay.frame)?,
@@ -557,6 +601,11 @@ impl<'a> Reader<'a> {
             )?,
             View::Setup(form) => form.draw(&mut overlay.frame)?,
             View::Checking(pending) => pending.draw(&mut overlay.frame)?,
+            #[cfg(feature = "catalog")]
+            View::ReadingTime(menu) => {
+                menu.present(&mut overlay.frame, panel)?;
+                return Ok(false);
+            }
             View::Review(menu) => {
                 menu.present(&mut overlay.frame, |frame| panel.present(frame))?;
                 return Ok(false);
@@ -750,6 +799,10 @@ impl<'a> Reader<'a> {
                     byte_offset: 0,
                 },
             ),
+            #[cfg(feature = "catalog")]
+            (Some(worker), Some(path), Some(_)) if form.send_time => {
+                worker.send_time(form, self.root, path, session.reader().book_id())
+            }
             (Some(worker), Some(path), Some(position)) => {
                 worker.begin_at(check, form, path, session.reader().book_id(), position)
             }
@@ -768,7 +821,12 @@ impl<'a> Reader<'a> {
         event: Event,
     ) -> Result<View> {
         let overlay = self.overlay.as_mut().ok_or("missing review")?;
-        let pending = review::Pending::new(confirmed, event);
+        let mut pending = review::Pending::new(confirmed, event);
+        pending.sending_time = match &overlay.view {
+            #[cfg(feature = "catalog")]
+            View::Setup(form) => form.send_time,
+            _ => false,
+        };
         pending.draw(&mut overlay.frame)?;
         panel.present(&overlay.frame)?;
         Ok(core::mem::replace(
@@ -1124,7 +1182,7 @@ impl<'a> Reader<'a> {
                         .session
                         .begin_dictionary_highlight(&mut self.app.frame, g)?
                 {
-                    return self.open_highlight(panel, host, selection);
+                    return self.show_selection(panel, host, selection);
                 }
                 let session = self.app.session();
                 let shelf = session.library_open() && !session.shelf_actions_open();
@@ -1141,11 +1199,14 @@ impl<'a> Reader<'a> {
                 {
                     return self.open_marks(panel, host, true);
                 }
-                if !self.lookup
-                    && self.reading()
-                    && matches!(event, Event::Touch(Gesture::Hold(..)))
+                if self.reading()
+                    && let Event::Touch(Gesture::Hold(x, y)) = event
                 {
-                    return Ok(false);
+                    return if self.lookup {
+                        self.select_at(panel, host, x, y)
+                    } else {
+                        Ok(false)
+                    };
                 }
                 let open = match event {
                     Event::Touch(g) => {
@@ -1322,7 +1383,10 @@ impl<'a> Reader<'a> {
                 };
             }
             Some((View::Note(_), _)) => return self.note_input(panel, host, event),
+            Some((View::Selection(_), _)) => return self.selection_input(panel, host, event),
             Some((View::Marks(_), _)) => return self.marks_input(panel, host, event),
+            #[cfg(feature = "catalog")]
+            Some((View::ReadingTime(_), _)) => return self.time_input(panel, host, event),
             Some((View::Menu(menu), _)) => {
                 let next = match menu.input(event) {
                     M::None => return Ok(false),
@@ -1339,6 +1403,10 @@ impl<'a> Reader<'a> {
                         toc.open(self.app.session().reader());
                         return self.show(panel, host, View::Contents(toc));
                     }
+                    #[cfg(feature = "catalog")]
+                    M::ReadingTime => return self.time_menu(panel, host),
+                    #[cfg(not(feature = "catalog"))]
+                    M::ReadingTime => return Ok(false),
                     M::Sync => return self.account(panel, host, false, true, event),
                     M::Stats => return self.statistics(panel, host),
                     M::Chapter(index) => return self.show_chapter(panel, host, index),

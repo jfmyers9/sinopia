@@ -77,6 +77,7 @@ enum Payload<'a> {
 /// The worker checks the chosen service and confirmation. Validate once
 /// before radio setup and keep borrowing that exact request through TLS.
 struct Progress<'a> {
+    method: &'static str,
     path: &'a str,
     accept: &'a str,
     service: sinopia_kosync::Service,
@@ -230,6 +231,7 @@ fn preflight<'a>(request: &'a Request, budget: &Budget<'_>) -> Result<Progress<'
         .strip_prefix("http://127.0.0.1:1")
         .ok_or(Error::Offline)?;
     Ok(Progress {
+        method: request.method,
         path,
         accept: &request.headers[0].1,
         service,

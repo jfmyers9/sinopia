@@ -61,6 +61,24 @@ fn hit_coordinates_sample_the_presented_pixel_on_all_profiles() {
 }
 
 #[test]
+fn daily_drag_keeps_portrait_endpoints_and_rejects_a_stale_release() {
+    let layout = Layout::new(Device::X4Daily, PhysicalSize::new(480, 856), 1.0);
+    let (_, frame) = portrait();
+    let mut p = Pointer::default();
+    p.presented(layout, Some(&frame));
+    let now = Instant::now();
+    for ticket in [1, 2] {
+        p.cursor(Some(point(170., 65.)));
+        assert_eq!(p.mouse(Pressed, Some(1), now), None);
+        p.cursor(Some(point(204., 97.)));
+        assert_eq!(
+            p.mouse(Released, Some(ticket), now),
+            (ticket == 1).then_some(Key::Drag((170, 65), (204, 97)))
+        );
+    }
+}
+
+#[test]
 fn daily_home_distinguishes_holds_at_release() {
     let layout = Layout::new(Device::X4Daily, PhysicalSize::new(480, 856), 1.0);
     let (_, frame) = portrait();

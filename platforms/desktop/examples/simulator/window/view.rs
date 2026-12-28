@@ -76,6 +76,10 @@ impl Viewport {
 }
 
 impl Layout {
+    pub fn daily(&self) -> bool {
+        self.buttons == DAILY
+    }
+
     pub fn new(device: Device, size: PhysicalSize<u32>, scale: f64) -> Self {
         let height = size.height as usize;
         Self {

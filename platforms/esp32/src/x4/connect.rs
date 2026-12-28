@@ -90,6 +90,8 @@ pub struct Form {
     summary: bool,
     public_catalog: bool,
     pub(super) catalog: bool,
+    #[cfg(feature = "catalog")]
+    pub(super) send_time: bool,
     values: [Value; 5],
     standard: bool,
     pub(super) remember: bool,
@@ -181,6 +183,12 @@ impl Form {
     /// Public catalog access is explicit. Never infer it from missing credentials.
     pub fn public_catalog(&self) -> bool {
         self.catalog && self.public_catalog
+    }
+
+    /// Only an explicitly submitted time menu can authorize this endpoint.
+    #[cfg(feature = "catalog")]
+    pub fn reading_time_upload(&self) -> bool {
+        self.send_time && self.bookorbit() && !self.catalog && self.mode == Mode::Run
     }
 
     pub fn bookorbit(&self) -> bool {
