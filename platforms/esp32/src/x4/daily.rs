@@ -28,7 +28,11 @@ use sinopia_core::{
     controls::{TypeLabels, draw_list},
     touch::{self, Gesture, PageAction},
 };
-use std::{io, path::Path};
+use std::{
+    io,
+    path::Path,
+    time::{Duration, Instant},
+};
 
 const LABELS: ShelfLabels = ShelfLabels {
     daily: true,
@@ -50,6 +54,9 @@ pub trait UsbSerial {
 
 /// Hosts provide peripheral access without sharing device handles with the reader.
 pub trait Host {
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
     /// Total and free bytes on the mounted book volume, requested only
     /// on the storage page because FAT may need to count free clusters.
     fn storage(&self) -> Option<(u64, u64)> {
@@ -106,9 +113,16 @@ enum View {
     Warning(&'static str),
 }
 
+enum Shortcut {
+    None,
+    Sync,
+    Matched(Instant),
+}
+
 struct Overlay {
     // Keep the Home destination while settings or a save warning is visible.
     from_home: bool,
+    shortcut: Shortcut,
     view: View,
     frame: Frame,
 }
@@ -201,6 +215,7 @@ impl<'a> Reader<'a> {
                 ),
                 frame: frame(host)?,
                 from_home: true,
+                shortcut: Shortcut::None,
             })
         } else {
             None
@@ -315,6 +330,13 @@ impl<'a> Reader<'a> {
     }
 
     pub fn loading(&self) -> bool {
+        if self
+            .overlay
+            .as_ref()
+            .is_some_and(|o| matches!(o.shortcut, Shortcut::Matched(_)))
+        {
+            return true;
+        }
         #[cfg(feature = "catalog")]
         if let Some(View::Catalog(browser)) = self.overlay.as_ref().map(|o| &o.view) {
             return browser.loading();
@@ -439,19 +461,35 @@ impl<'a> Reader<'a> {
         host: &impl Host,
         view: View,
     ) -> Result<bool> {
+        self.stage(panel, host, view)?;
+        self.redraw(panel)
+    }
+
+    // A ready sync shortcut goes straight to the cancellable wait screen.
+    // Suspend the page and allocate its overlay without painting the form.
+    fn stage(
+        &mut self,
+        panel: &mut impl Display<Error = io::Error>,
+        host: &impl Host,
+        view: View,
+    ) -> Result<()> {
         if let Some(current) = &mut self.overlay {
             current.from_home |= matches!(view, View::Home(_));
+            if current.from_home || matches!(current.shortcut, Shortcut::Matched(_)) {
+                current.shortcut = Shortcut::None;
+            }
             current.view = view;
         } else {
             let frame = frame(host)?;
             self.app.step(panel, Event::Sleep, &LABELS)?;
             self.overlay = Some(Overlay {
                 from_home: matches!(view, View::Home(_)),
+                shortcut: Shortcut::None,
                 view,
                 frame,
             });
         }
-        self.redraw(panel)
+        Ok(())
     }
 
     fn redraw(&mut self, panel: &mut impl Display<Error = io::Error>) -> Result<bool> {
@@ -818,7 +856,16 @@ impl<'a> Reader<'a> {
             });
             return self.show(panel, host, View::Setup(form));
         }
-        self.show(panel, host, View::Result(outcome))
+        self.show(panel, host, View::Result(outcome))?;
+        if outcome == Outcome::Same
+            && confirmed.is_none()
+            && let Some(overlay) = &mut self.overlay
+            && matches!(overlay.shortcut, Shortcut::Sync)
+        {
+            // Start the notice timer after the e-ink refresh completes.
+            overlay.shortcut = Shortcut::Matched(host.now());
+        }
+        Ok(false)
     }
 
     /// True means all saves succeeded. Drop Reader and unmount before sleep.
@@ -891,6 +938,34 @@ impl<'a> Reader<'a> {
         use home::Action as H;
         use menu::Action as M;
         use settings::Action as L;
+        if input == Input::Reader(Event::HoldHome) {
+            if self.reading()
+                && self.app.session().displayed().is_some()
+                && host.reviewer().is_some()
+            {
+                if let Err(error) = self.account(panel, host, false, true, Event::HoldHome) {
+                    // A failed first refresh must not leave invisible setup or
+                    // submit controls on top of the last acknowledged page.
+                    if self.overlay.is_some() {
+                        self.close(panel, host)?;
+                    }
+                    return Err(error);
+                }
+                if let Some(overlay) = &mut self.overlay {
+                    overlay.shortcut = Shortcut::Sync;
+                }
+            }
+            return Ok(false);
+        }
+        if input == Input::Reader(Event::Poll)
+            && let Some(Overlay {
+                shortcut: Shortcut::Matched(since),
+                ..
+            }) = &self.overlay
+            && host.now().saturating_duration_since(*since) >= Duration::from_millis(1500)
+        {
+            return self.close(panel, host);
+        }
         if input == Input::ToggleFrontlight {
             return self.change_light(panel, host, self.light.toggled());
         }

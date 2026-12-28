@@ -9,6 +9,7 @@ use sinopia_core::{
 
 const WIDTH: u16 = 480;
 const HEIGHT: u16 = 800;
+pub const HOME_HOLD_MS: u64 = 800;
 
 pub fn gesture(g: Gesture) -> Option<Event> {
     match g {
@@ -28,7 +29,9 @@ pub enum Contact {
     #[default]
     Idle,
     Blocked,
-    Home,
+    Home {
+        since: u64,
+    },
     Tracking {
         id: u8,
         first: (u16, u16),
@@ -39,8 +42,8 @@ pub enum Contact {
 
 impl Contact {
     /// Status at 0x814e followed by the contact ID and portrait point, if any.
-    /// Home (bit 4) emits the legacy Back code on release. The daily
-    /// profile routes this through Input::from_touch before merging keys.
+    /// Home (bit 4) emits a tap or hold only on a clean release. Short
+    /// presses keep the legacy Back code for Input::from_touch.
     /// A mixed key and point cancels both.
     /// The caller owns the bus, acknowledgement and monotonic clock.
     pub fn report(&mut self, bytes: &[u8], ms: u64) -> Option<Event> {
@@ -48,7 +51,11 @@ impl Contact {
             [status, ..] if status & 0x80 == 0 => return None, // no fresh sample
             [0x80, ..] => {
                 return match core::mem::take(self) {
-                    Self::Home => Some(button(Button::HoldMiddle)),
+                    Self::Home { since } => Some(if ms.checked_sub(since)? >= HOME_HOLD_MS {
+                        Event::HoldHome
+                    } else {
+                        button(Button::HoldMiddle)
+                    }),
                     Self::Tracking {
                         first, last, since, ..
                     } => touch::classify(
@@ -62,7 +69,11 @@ impl Contact {
                     _ => None,
                 };
             }
-            [0x90, ..] if matches!(self, Self::Idle | Self::Home) => *self = Self::Home,
+            [0x90, ..] => match self {
+                Self::Idle => *self = Self::Home { since: ms },
+                Self::Home { since } if ms >= *since => {}
+                _ => *self = Self::Blocked,
+            },
             [0x81, id, xl, xh, yl, yh, _, _, _, ..] if *id < 16 => {
                 let point = (
                     u16::from_le_bytes([*xl, *xh]),
@@ -201,11 +212,15 @@ mod tests {
         for packet in [[0x90], [0], [0x90]] {
             assert_eq!(input.report(&packet, 10), None);
         }
-        assert_eq!(
-            input.report(&[0x80], 1000),
-            Some(button(Button::HoldMiddle))
-        );
-        assert_eq!(input.report(&[0x80], 1010), None);
+        assert_eq!(input.report(&[0x80], 809), Some(button(Button::HoldMiddle)));
+        assert_eq!(input.report(&[0x80], 810), None);
+        for ms in [1000, 1799, 1800] {
+            assert_eq!(input.report(&[0x90], ms), None);
+        }
+        assert_eq!(input.report(&[0x80], 1800), Some(Event::HoldHome));
+        assert_eq!(input.report(&[0x80], 1801), None);
+        assert_eq!(input.report(&[0x90], 2000), None);
+        assert_eq!(input.report(&[0x80], 1999), None);
         for packet in [&[0x90][..], &DOWN, &[0x90], &[0x80]] {
             assert_eq!(input.report(packet, 1020), None);
         }

@@ -62,6 +62,7 @@ impl Reader<'_> {
                 view: View::Note(note),
                 frame: image,
                 from_home: false,
+                shortcut: super::Shortcut::None,
             });
         }
         Ok(false)

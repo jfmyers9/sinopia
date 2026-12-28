@@ -36,6 +36,33 @@ class Daily(unittest.TestCase):
         return [path.read_bytes() for path in replay(
             self.card, "x4-daily", keys, frames=self.root / name)]
 
+    def test_hold_home_uses_saved_sync_and_returns_to_the_exact_page(self):
+        def fields(*values):
+            keyboard = "1234567890qwertyuiopasdfghjkl@zxcvbnm.-_"
+            for i, value in enumerate(values):
+                yield tap(190, 138 + 90 * i)
+                for char in value:
+                    key = keyboard.index(char)
+                    yield tap(32 + 46 * (key % 10), 326 + 60 * (key // 10))
+                yield tap(384, 640)
+
+        save = tap(360, 708)
+        # The fixture answers only progress checks. It never contacts a server.
+        setup = ["hold-home", SETTINGS, tap(240, 506), tap(240, 736),
+                 *fields("desk", "desk-pass"), save, "back", tap(240, 576),
+                 *fields("books.test", "reader", "test-pass"), save, "back",
+                 LIBRARY, "hold-home", OPEN]
+        page, checking, matched, returned = replay(
+            self.card, "x4-daily", [*setup, "hold-home"], book=BOOK,
+            frames=self.root / "shortcut", mock_sync=True)[-4:]
+        self.assertEqual(page.read_bytes(), returned.read_bytes())
+        self.assertEqual(len({f.read_bytes() for f in [page, checking, matched]}), 3)
+        # A cold start must use the same saved setup and skip the reading menu.
+        again = replay(self.card, "x4-daily", ["hold-home"],
+                       frames=self.root / "again", mock_sync=True)
+        self.assertEqual([f.read_bytes() for f in again],
+                         [f.read_bytes() for f in [page, checking, matched, returned]])
+
     def test_justified_body_and_natural_endings_survive_wake(self):
         book = self.root / "crossing.epub"
         sample = b"""<body><h1>The crossing</h1>

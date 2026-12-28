@@ -38,7 +38,7 @@ SAVE_FAILURES = (
     "SD size load failed",
 )
 REPORT = re.compile(
-    r"(start|button|touch|home|frontlight|settings|poll|sleep-blocked) shelf=(true|false) "
+    r"(start|button|touch|home|home-hold|frontlight|settings|poll|sleep-blocked) shelf=(true|false) "
     r"overlay=(true|false) turns=(\d+) size=(\d+) light=\((\d+), (\d+)\) "
     r"anchor=(None|Some\(ReadingPosition \{ chapter: (?:None|Some\(\d+\)), byte_offset: \d+ \}\))"
 )
@@ -213,6 +213,9 @@ class Run:
             require(previous is not None and not self.asleep and self.step is not None,
                     "missing start or step before input")
             delta = current.turns - previous.turns
+            if action == "home-hold":
+                require(previous.reading and not reading and delta == 0 and anchor == previous.anchor,
+                        "Home hold must suspend the current passage")
             require(self.turn is None or self.turn == (delta == 1),
                     "intended page turn and acknowledged turn disagree")
             if delta == 0:
@@ -294,7 +297,7 @@ class Run:
             self.asleep, self.refresh = True, None
         elif text.startswith(("sample ", "refresh ", "step ", "power_wake=", "sleep ", "start ",
                               "button ", "touch ", "settings ", "poll ", "home ", "frontlight ",
-                              "sleep-blocked ")):
+                              "home-hold ", "sleep-blocked ")):
             raise TraceError("malformed firmware record")
 
     def summary(self, presses, wakes, min_streak, max_p95_ms, require_battery):

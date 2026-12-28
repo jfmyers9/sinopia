@@ -173,6 +173,14 @@ class VerifyTrace(unittest.TestCase):
         with self.assertRaisesRegex(TraceError, "same passage"):
             analyze(same)
 
+    def test_home_hold_only_suspends_the_page(self):
+        check = list(step(1, action="home-hold", full=True))
+        check[-1] = check[-1].replace("overlay=false", "overlay=true")
+        analyze([*turns(1), *check, *step(1, action="poll", full=True)], presses=1)
+        check[-1] = check[-1].replace("byte_offset: 100", "byte_offset: 200")
+        with self.assertRaisesRegex(TraceError, "Home hold"):
+            analyze([*turns(1), *check])
+
     def test_overlay_and_resume_reset_cadence(self):
         result = analyze([*turns(5), *step(5, action="settings", full=True),
                           *step(5, action="settings", full=True),

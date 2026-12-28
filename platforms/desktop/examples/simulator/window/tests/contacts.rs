@@ -61,6 +61,23 @@ fn hit_coordinates_sample_the_presented_pixel_on_all_profiles() {
 }
 
 #[test]
+fn daily_home_distinguishes_holds_at_release() {
+    let layout = Layout::new(Device::X4Daily, PhysicalSize::new(480, 856), 1.0);
+    let (_, frame) = portrait();
+    let mut p = Pointer::default();
+    p.presented(layout, Some(&frame));
+    let start = Instant::now();
+    p.cursor(Some(point(385., 830.)));
+    for (ms, key) in [(799, Key::Home), (800, Key::HoldHome)] {
+        assert_eq!(p.mouse(Pressed, Some(1), start), None);
+        assert_eq!(
+            p.mouse(Released, Some(1), start + Duration::from_millis(ms)),
+            Some(key)
+        );
+    }
+}
+
+#[test]
 fn press_release_holds_and_swipes_share_reader_coordinates() {
     let (layout, frame) = portrait();
     let mut p = Pointer::default();

@@ -350,7 +350,7 @@ round 24 build uses a short Power press for settings and a hold for sleep.
 | Top Reset | Hardware restart. Use only if stuck. Unsaved changes can be lost. | Restarts the board. Leave both page keys released. |
 | Top-right Power | Press and release once to save and sleep. Longer presses do the same. | Press once to wake. |
 | Side keys | Previous and Next turn pages or move focus up and down. Hold Previous for Back or Next to select. | Leave both released. |
-| Home pad below the screen | Tap once to open Home. Double-tap to toggle the frontlight. | Inactive |
+| Home pad below the screen | Tap once to open Home. Double-tap to toggle the frontlight. While reading, hold for 800 ms and release to check KOReader Sync. | Inactive |
 | Touchscreen | Tap visible controls. In a book, tap the center for the reading menu. | Inactive |
 
 **Home.** On first use, tap **Library** to browse the card. Tap a row

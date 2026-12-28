@@ -272,6 +272,24 @@ fn capacitive_home_is_distinct_from_held_previous() {
 }
 
 #[test]
+fn home_hold_is_one_shortcut_without_a_followup_tap_or_light_toggle() {
+    use sinopia_esp32::x4::input::Contact;
+    let mut pad = Contact::default();
+    let mut home = HomeTap::default();
+    let start = Instant::now();
+    let mut report = |ms, status| {
+        let event = pad.report(&[status], ms).map(Input::from_touch);
+        home.sample(start + Duration::from_millis(ms), event)
+    };
+    for (ms, status) in [(0, 0x90), (400, 0), (800, 0x90), (1500, 0x90)] {
+        assert_eq!(report(ms, status), None);
+    }
+    assert_eq!(report(1600, 0x80), Some(Input::Reader(Event::HoldHome)));
+    assert_eq!(report(1610, 0x80), None);
+    assert_eq!(report(2010, 0), None);
+}
+
+#[test]
 fn two_clean_home_taps_toggle_the_frontlight_without_navigating_home() {
     use sinopia_esp32::x4::input::Contact;
     let mut pad = Contact::default();

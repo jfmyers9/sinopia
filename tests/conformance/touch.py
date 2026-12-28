@@ -38,8 +38,10 @@ def configure(origin):
     ]
 
 
-def replay(card, device, events, *, frames=None, fail=None, book=None, window=False):
+def replay(card, device, events, *, frames=None, fail=None, book=None, window=False, mock_sync=False):
     args = [SIM, "--root", card, "--device", device]
+    if mock_sync:
+        args.extend(["--mock-sync", "same"])
     if book:
         args.extend(["--book", book])
     if frames:

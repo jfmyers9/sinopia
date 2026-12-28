@@ -12,10 +12,15 @@ use sinopia_esp32::{
     x4::{
         Event,
         connect::{Form, Networks},
-        daily::{Check, Host, Input, Outcome, Reader, Reviewer, catalog::Reply},
+        daily::{Check, Host, Input, Outcome, Reader, Reviewer, Transfer, catalog::Reply},
+        input::Contact,
     },
 };
-use std::{fs, io, path::Path};
+use std::{
+    fs, io,
+    path::Path,
+    time::{Duration, Instant},
+};
 
 const HOME: Input = Input::Home;
 const SELECT: Input = Input::Reader(Event::Button(Button::Middle));
@@ -52,6 +57,8 @@ impl Display for Panel {
 
 #[derive(Default)]
 struct Station {
+    clock: Option<Instant>,
+    review: bool,
     visible: Option<&'static [&'static str]>,
     scans: usize,
     scanning: bool,
@@ -65,6 +72,9 @@ struct Station {
 }
 
 impl Host for Station {
+    fn now(&self) -> Instant {
+        self.clock.unwrap_or_else(Instant::now)
+    }
     fn has_catalog(&self) -> bool {
         true
     }
@@ -80,6 +90,9 @@ impl Host for Station {
 }
 
 impl Reviewer for Station {
+    fn upload(&self) -> Option<Transfer> {
+        self.review.then_some(Transfer::SetNow)
+    }
     fn profile_device(&self) -> Option<[u8; 6]> {
         Some([2, 4, 6, 8, 10, 12])
     }
@@ -168,9 +181,12 @@ impl Reviewer for Station {
         }
         // A private lookup failure must never retry via the direct route.
         assert!(self.progress.take().is_some());
-        Some(self.sync_outcome.take().unwrap_or(Outcome::Peer))
+        let result = self.sync_outcome.take().unwrap_or(Outcome::Peer);
+        self.review = result == Outcome::Behind;
+        Some(result)
     }
     fn cancel(&mut self) {
+        self.review = false;
         self.scanning = false;
         self.progress = None;
         self.account = None;
@@ -232,6 +248,72 @@ fn library() -> card::Card {
     fs::create_dir(card.0.join("Books")).unwrap();
     fs::write(card.0.join("Books/clock.epub"), card::EPUB).unwrap();
     card
+}
+
+#[test]
+fn home_hold_checks_once_from_the_page_and_returns_only_on_a_match() {
+    struct RejectFirst(bool);
+    impl Display for RejectFirst {
+        type Error = io::Error;
+        fn present(&mut self, _: &Frame) -> io::Result<()> {
+            if std::mem::take(&mut self.0) {
+                return Err(io::Error::other("wait screen rejected"));
+            }
+            Ok(())
+        }
+    }
+    let mut pad = Contact::default();
+    assert_eq!(pad.report(&[0x90], 120), None);
+    let hold = Input::from_touch(pad.report(&[0x80], 920).unwrap());
+    assert_eq!(pad.report(&[0x80], 930), None);
+    let card = library();
+    let mut device = Device::open(&card);
+    device.press([hold, SELECT, hold, SELECT]);
+    assert!(device.reader.reading());
+    device.press([hold]);
+    assert!(!device.reader.reading() && !device.reader.loading());
+    assert_eq!(device.station.requests, 0);
+    device.press([BACK, HOME]);
+    device.save_networks();
+    device.press([TAILSCALE, TAIL_ON, BACK, KOSYNC]);
+    device.fields(&["buoy", "sync", "sync-pass"]);
+    device.press([SAVE, BACK, SELECT]);
+    assert!(device.reader.reading());
+    let page = device.reader.app().session().displayed();
+    let turns = device.reader.app().session().tools().totals().turns;
+    device.station.visible = Some(&["desk"]);
+    assert!(
+        device
+            .reader
+            .step(&mut RejectFirst(true), hold, &mut device.station)
+            .is_err()
+    );
+    assert!(device.reader.reading());
+    assert_eq!((device.station.scans, device.station.requests), (0, 0));
+    let start = Instant::now();
+    device.station.clock = Some(start);
+    device.station.sync_outcome = Some(Outcome::Same);
+    device.press([hold, hold, POLL]);
+    let form = device.station.progress.as_ref().unwrap();
+    assert!(form.uses_tailnet());
+    assert!(form.fields() == ("desk", "desk-pass", "https://buoy", "sync", "sync-pass"));
+    device.press([hold, POLL, hold]);
+    assert!(device.reader.loading() && !device.reader.reading());
+    device.station.clock = Some(start + Duration::from_millis(1500));
+    device.press([POLL]);
+    assert!(device.reader.reading());
+    assert_eq!((device.station.scans, device.station.requests), (1, 1));
+
+    device.station.sync_outcome = Some(Outcome::Behind);
+    device.press([hold, POLL, POLL, hold]);
+    device.station.clock = Some(start + Duration::from_secs(60));
+    device.press([POLL]);
+    assert!(device.station.review && !device.reader.reading());
+    device.press([BACK]);
+    assert!(!device.station.review && device.reader.reading());
+    assert_eq!(device.station.requests, 2);
+    assert_eq!(device.reader.app().session().displayed(), page);
+    assert_eq!(device.reader.app().session().tools().totals().turns, turns);
 }
 
 #[test]

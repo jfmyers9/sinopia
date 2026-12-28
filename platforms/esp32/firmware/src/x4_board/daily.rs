@@ -280,6 +280,7 @@ fn read(
                 match action {
                     Input::Reader(Event::Button(_)) => "button",
                     Input::Reader(Event::Touch(_)) => "touch",
+                    Input::Reader(Event::HoldHome) => "home-hold",
                     Input::Reader(_) => "poll",
                     Input::Home => "home",
                     Input::ToggleFrontlight => "frontlight",
