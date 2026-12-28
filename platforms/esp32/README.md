@@ -361,6 +361,13 @@ on Home. The current book’s jacket uses its declared PNG or JPEG cover when
 it fits the [memory limits](../../docs/architecture.md#x4-pro-application).
 Other books use a monochrome illustration. Tap the reading totals for
 **Week**, **Month** and **Books**. Choose a day or title for details.
+Use the page keys to move the outline and Middle to inspect a day or
+book. Hold Middle to go back. The weekly bars and monthly underlines show
+time relative to the busiest day. Best streak counts consecutive days
+within the displayed period. The average excludes days without activity.
+Books reads three library files per page. Choose **Continue counting** to
+include another 16 history entries in the lifetime totals.
+
 Dated views use up to 64 days of UTC activity. If the clock is unavailable,
 **Books** still shows the saved per-book totals. Tap **Back** to return.
 Tap the jacket or **Continue reading**
