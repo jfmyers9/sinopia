@@ -33,7 +33,14 @@ and UI restart still need verification on your firmware.
 
 Tap **Open book** on Home to try *The Tide Clock*. Use **Library** for
 covers or a list. Swipe for another page of books. Hold a book or tap its
-three dots for actions. **Activity** shows saved totals and a UTC calendar.
+three dots to see its progress, change its marks or open **More actions**.
+Tap **All books** or **Recent** to choose a filter and file order together,
+then tap **Show books**. For larger collections, tap **Continue search**
+after each 32 files or **Cancel** to keep the current shelf. Above 512 EPUBs
+or 128 KiB of paths, use **All books** in **Recent** order. Returning Home
+clears the filter and sort. The choice of covers or list is saved.
+
+**Activity** shows saved totals and a UTC calendar.
 In **Settings** you can reverse edge taps, make either edge go forward,
 justify text, hide the toolbar or change the library view.
 

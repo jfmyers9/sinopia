@@ -2,6 +2,7 @@
 //! discovery, actions, covers, annotations and activity use filesystem services.
 mod calendar;
 pub(crate) mod canvas;
+mod views;
 use super::*;
 use alloc::string::String;
 use calendar::Calendar;
@@ -105,9 +106,11 @@ pub(super) struct Ui {
     pub status: Option<fn() -> String>,
     last: Option<(BookId, ReadingPosition, u16)>,
     featured: (usize, usize),
+    featured_path: Option<PathBuf>,
+    pub(super) views: views::Views,
 }
 impl Ui {
-    pub fn new(root: &Path) -> Self {
+    pub fn new(root: &Path, shelf: &EpubShelf<5>) -> Self {
         Self {
             connected: false,
             tab: Tab::Home,
@@ -123,7 +126,9 @@ impl Ui {
             calendar: None,
             status: None,
             last: fat::load(&root.join("home.txt"), snapshot).ok().flatten(),
-            featured: (1, 0),
+            featured: (shelf.page_number(), shelf.focus()),
+            featured_path: shelf.selected().and_then(|b| b.locations.first()).cloned(),
+            views: views::Views::new(shelf),
         }
     }
     pub fn acknowledge(&mut self, root: &Path) -> io::Result<()> {
@@ -139,7 +144,10 @@ impl Ui {
         Ok(())
     }
     #[cfg(feature = "bookorbit")]
-    pub(super) fn downloaded(&mut self) {
+    pub(super) fn downloaded(&mut self, shelf: &EpubShelf<5>) {
+        self.views = views::Views::new(shelf);
+        self.featured = (shelf.page_number(), shelf.focus());
+        self.featured_path = shelf.selected().and_then(|b| b.locations.first()).cloned();
         self.tab = Tab::Library;
         self.calendar = None;
         self.overview = None;
@@ -160,9 +168,15 @@ impl Ui {
         last: Option<(BookId, ReadingPosition, u16)>,
     ) {
         self.featured = (shelf.page_number(), shelf.focus());
-        self.positions[shelf.focus()] = shelf
-            .selected()
-            .and_then(|b| host.load(b.id?).ok().flatten());
+        self.featured_path = shelf.selected().and_then(|b| b.locations.first()).cloned();
+        if let Some(id) = shelf.selected().and_then(|b| b.id) {
+            let saved = host.load(id).ok().flatten();
+            for (i, book) in shelf.books().iter().enumerate() {
+                if book.id == Some(id) {
+                    self.positions[i] = saved;
+                }
+            }
+        }
         if self.last != last
             && let Some((id, anchor, percent)) = last
             && let Some(ch) = anchor.chapter
@@ -193,8 +207,13 @@ impl Ui {
             self.overview = None;
         }
         if tab == Tab::Home {
-            let (page, row) = self.featured;
-            shelf.revisit(page, row)?;
+            if self.views.restore_home {
+                self.views.home(shelf, self.featured_path.as_deref())?;
+                self.featured = (shelf.page_number(), shelf.focus());
+            } else {
+                let (page, row) = self.featured;
+                shelf.revisit(page, row)?;
+            }
         }
         self.tab = tab;
         Ok(())
@@ -222,8 +241,13 @@ impl Ui {
         frame: &Frame,
         shelf: &mut EpubShelf<5>,
         root: &Path,
+        host: &FileHost,
+        current: Option<BookId>,
     ) -> io::Result<Press> {
         use Press::*;
+        if self.views.modal() {
+            return Ok(self.views.input(event, frame, shelf, host, root, current));
+        }
         let g = match event {
             Event::Command(Command::Back) if self.calendar.take().is_some() => return Ok(Paint),
             Event::Command(Command::Back) if self.tab != Tab::Home => {
@@ -304,6 +328,12 @@ impl Ui {
                 )?;
             }
             Tab::Library => {
+                if shelf.books().is_empty() && !self.views.custom() {
+                    return Ok(Miss);
+                }
+                if tap && self.views.toolbar(x, y, shelf.books().is_empty()) {
+                    return Ok(Paint);
+                }
                 if hit(GRID) || hit(LIST) {
                     if self.prefs.grid == hit(GRID) {
                         return Ok(Miss);
@@ -318,9 +348,14 @@ impl Ui {
                         let r = slot(i, self.prefs.grid);
                         if r.contains(x, y) {
                             shelf.focus_row(i);
-                            return Ok(book(
-                                x >= r.0 + r.2 - 112 && (!self.prefs.grid || y < r.1 + 106),
-                            ));
+                            if (!tap
+                                || (x >= r.0 + r.2 - 112 && (!self.prefs.grid || y < r.1 + 106)))
+                                && shelf.selected().is_some_and(|b| b.id.is_some())
+                            {
+                                self.views.open_book();
+                                return Ok(Paint);
+                            }
+                            return Ok(book(false));
                         }
                     }
                     return Ok(Miss);
@@ -344,20 +379,13 @@ impl Ui {
     }
 }
 pub(super) enum Press {
+    Toggle(sinopia_device::shelf::Flag),
     Key(Command),
     Paint,
     Miss,
 }
 fn turn(shelf: &mut EpubShelf<5>, forward: bool) -> io::Result<bool> {
-    if (forward && !shelf.has_next_page()) || (!forward && shelf.page_number() == 1) {
-        return Ok(false);
-    }
-    shelf.focus_row(if forward {
-        shelf.books().len().saturating_sub(1)
-    } else {
-        0
-    });
-    shelf.step(if forward {
+    shelf.turn_page(if forward {
         Input::Next
     } else {
         Input::Previous
@@ -406,8 +434,30 @@ impl Ui {
     ) -> Result<(), TextError> {
         frame.clear();
         let mut c = Canvas::new(frame, serif)?;
+        if self.views.modal() {
+            let i = shelf.focus();
+            self.views.draw(
+                &mut c,
+                shelf,
+                actions,
+                self.cache[i].as_deref(),
+                &self.progress_label(shelf, i),
+                self.positions[i].is_some(),
+            );
+            return Ok(());
+        }
         sinopia_core::controls::bookshelf::book_icon(c.frame, 64, 48, 2);
-        c.title(79, "Sinopia", 183..530, 75, false);
+        c.title(
+            79,
+            if self.tab == Tab::Library {
+                "Library"
+            } else {
+                "Sinopia"
+            },
+            183..500,
+            75,
+            false,
+        );
         if let Some(status) = self.status {
             if self.connected {
                 c.label(
@@ -427,7 +477,10 @@ impl Ui {
         }
         c.button(EXIT, "Exit", false);
         c.fill(Rect(60, 149, 1080, 4), 0);
-        if shelf.books().is_empty() && matches!(self.tab, Tab::Home | Tab::Library) {
+        if shelf.books().is_empty()
+            && !self.views.custom()
+            && matches!(self.tab, Tab::Home | Tab::Library)
+        {
             c.tab_icon(1, 600, 545);
             c.title(74, "Your library is empty", 50..1150, 674, true);
             c.label(
@@ -587,6 +640,23 @@ impl Ui {
             }
         }
     }
+    fn progress_label(&self, shelf: &EpubShelf<5>, i: usize) -> String {
+        let Some(id) = shelf.books().get(i).and_then(|b| b.id) else {
+            return "Unavailable".into();
+        };
+        let pos = self.positions[i];
+        if let Some((_, _, p)) = self
+            .last
+            .filter(|(book, anchor, _)| *book == id && Some(*anchor) == pos)
+        {
+            return format!("{}% read", book_percent(p));
+        }
+        pos.and_then(|p| p.chapter).map_or_else(
+            || "Not started".into(),
+            |n| format!("Chapter {}", n.saturating_add(1)),
+        )
+    }
+
     fn library(
         &self,
         c: &mut Canvas,
@@ -595,12 +665,14 @@ impl Ui {
         statuses: &[&'static str; 5],
     ) {
         let grid = self.prefs.grid;
-        c.title(64, "Library", 60..716, 232, false);
+        self.views.header(c, shelf.books().is_empty());
         c.button(GRID, "Covers", grid);
         c.button(LIST, "List", !grid);
         for (i, b) in shelf.books().iter().enumerate() {
             let Rect(x, y, w, h) = slot(i, grid);
-            let status = actions.status(i, statuses[i]);
+            let status = actions.status(i, "");
+            let detail = shelf.copy_label(i).unwrap_or(&b.author);
+            let reading = self.progress_label(shelf, i);
             if i == shelf.focus() {
                 if grid {
                     c.fill(Rect(x + 52, y + 2, 224, 7), 0);
@@ -617,7 +689,15 @@ impl Ui {
                 c.title(39, &b.title, x + 12..x + w - 12, y + 391, true);
                 c.label(
                     30,
-                    if status.is_empty() { &b.author } else { status },
+                    if status.is_empty() {
+                        if statuses[i] == "Saved" || detail.is_empty() {
+                            &reading
+                        } else {
+                            detail
+                        }
+                    } else {
+                        status
+                    },
                     x + 12..x + w - 12,
                     y + 444,
                     true,
@@ -630,11 +710,15 @@ impl Ui {
                     Rect(x + 22, y + 18, 104, 150),
                     &b.title,
                 );
-                c.title(45, &b.title, x + 172..x + w - 113, y + 61, false);
-                c.label(34, &b.author, x + 172..x + w - 385, y + 126, false);
-                c.label(32, status, x + w - 380..x + w - 121, y + 126, true);
+                c.title(44, &b.title, x + 160..x + w - 113, y + 45, false);
+                c.label(34, detail, x + 160..x + w - 115, y + 95, false);
+                c.label(30, &reading, x + 160..x + 521, y + 146, false);
+                c.label(30, status, x + 525..x + w - 120, y + 146, false);
                 c.dots(x + w - 58, y + h / 2);
             }
+        }
+        if shelf.books().is_empty() {
+            return;
         }
         if shelf.page_number() > 1 {
             c.button(PREV, "←  Previous", false);

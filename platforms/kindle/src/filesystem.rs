@@ -185,7 +185,7 @@ impl Library {
 
     /// Use the same portrait touch surfaces on hardware and the simulator.
     pub fn enable_touch_ui(&mut self) {
-        self.ui = Some(Ui::new(self.tools.root()));
+        self.ui = Some(Ui::new(self.tools.root(), &self.shelf));
     }
 
     /// The native host may supply a local time and battery label on shelf redraw.
@@ -463,6 +463,7 @@ impl Library {
             let page = self.shelf.page_number();
             #[cfg(feature = "bookorbit")]
             if !actions.active()
+                && !self.ui.as_ref().is_some_and(|ui| ui.views.modal())
                 && let Some(orbit) = &mut self.tools.orbit
             {
                 let change = orbit.input(event, &frame, None);
@@ -475,7 +476,7 @@ impl Library {
                             actions.refresh(&self.shelf);
                             statuses = self.statuses();
                             if let Some(ui) = &mut self.ui {
-                                ui.downloaded();
+                                ui.downloaded(&self.shelf);
                                 ui.refresh(&self.shelf, &self.host, limits);
                             }
                         }
@@ -499,6 +500,11 @@ impl Library {
                     Event::Touch(gesture) => actions.touch(gesture, &frame, &mut self.shelf),
                     _ => Change::None,
                 };
+                if change == Change::Closed
+                    && let Some(ui) = &mut self.ui
+                {
+                    ui.views.prune(&mut self.shelf, &actions);
+                }
                 redraw = match (event, change) {
                     // Only Up/Down can move focus within the same action list.
                     // Its draw clears the entire panel. Rebuild the underlying
@@ -511,13 +517,31 @@ impl Library {
                 };
             } else {
                 let press = if let Some(ui) = &mut self.ui {
-                    ui.input(event, &frame, &mut self.shelf, self.tools.root())
-                        .map_err(Error::Store)?
+                    ui.input(
+                        event,
+                        &frame,
+                        &mut self.shelf,
+                        self.tools.root(),
+                        &self.host,
+                        self.tools.progress.map(|p| p.0),
+                    )
+                    .map_err(Error::Store)?
                 } else {
                     self.shelf_command(&frame, event)
                         .map_or(Press::Miss, Press::Key)
                 };
                 let changed = match press {
+                    Press::Toggle(flag) => {
+                        match actions.toggle(&self.shelf, flag) {
+                            Ok(()) => {
+                                if let Some(ui) = &mut self.ui {
+                                    ui.views.prune(&mut self.shelf, &actions)
+                                }
+                            }
+                            Err(error) => message = Some(error),
+                        }
+                        true
+                    }
                     Press::Paint => true,
                     Press::Miss => false,
                     Press::Key(key) => match key {
@@ -547,7 +571,8 @@ impl Library {
                 redraw = changed.then_some(Repaint::Shelf);
             }
             // Both ordinary navigation and an action can move the shelf cursor.
-            if self.shelf.page_number() != page {
+            let reload = self.ui.as_mut().is_some_and(|ui| ui.views.changed());
+            if reload || self.shelf.page_number() != page {
                 if let Some(ui) = &mut self.ui {
                     ui.refresh(&self.shelf, &self.host, limits);
                 }

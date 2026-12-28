@@ -50,6 +50,20 @@ most the first 64 pages of lookahead. The Home percentage cache is only
 shown when both book ID and saved anchor match. The reader never restores
 from that cache. Touch preferences use a separate small FAT record.
 
+The touch Library combines **Continue reading**, **Favourites** and
+**Finished** with recent order or filename order (ASCII case folded).
+Returning Home restores the featured book and the original directory view.
+Marks follow the book ID. Sorting preserves the exact selected path when
+it is still visible. Finished books keep their reading positions.
+
+The shared [device views](../../crates/sinopia-storage/src/library/shelf/views.rs)
+stream the default shelf. An explicit sort or filter enumerates names once,
+up to 512 EPUBs and 128 KiB of path data. A filter checks up to 32 publications
+per tap, one at a time. Cancel drops the pending scan. The new view replaces
+the old one only when ready. During a switch both views may hold bounded
+path tables, plus ID and path references for each collection. These limits
+exclude directory traversal, allocator overhead, EPUB parsing and thumbnails.
+
 A shelf window retains at most five 336 × 480 Gray8 thumbnails (806,400
 bytes). The synchronous window load tries one copy of each book, one
 image at a time. The shared desktop decoder accepts up to 2 MiB encoded

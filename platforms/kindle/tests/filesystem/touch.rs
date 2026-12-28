@@ -560,3 +560,101 @@ fn touch_typography_selection_revert_and_cancel_leave_no_record() {
     );
     assert!(!dir.state().join("typography").exists());
 }
+
+#[test]
+fn library_views_keep_the_saved_passage_and_remove_finished_copies_from_continue() {
+    let dir = Directory::new();
+    for name in ["Zebra.epub", "apple.epub"] {
+        fs::write(dir.0.join(name), EPUB).unwrap()
+    }
+    let (mut library, limits) = paperwhite(&dir);
+    let id = library.shelf().selected().unwrap().id.unwrap();
+    let store = FileHost::new(&dir.state());
+    let trace = observe(&mut library);
+    let tap = |x, y| Event::Touch(Tap(x, y));
+    let mut panel = Panel::default();
+    let books = tap(460, 1550);
+    let view = tap(210, 239);
+    let show = tap(870, 1400);
+    let more = tap(1110, 405);
+    let events = [
+        tap(600, 250),
+        Event::Command(Right),
+        Event::Command(Back),
+        books,
+        view,
+        tap(881, 492),
+        tap(600, 981),
+        show,
+        more,
+        tap(301, 984), // favourite
+        more,
+        tap(859, 984), // mark finished
+    ];
+    library
+        .run_inputs(PW5, FONT, &limits, &mut panel, events)
+        .unwrap();
+    let anchor = store.load(id).unwrap().unwrap();
+    assert_eq!(anchor.chapter, Some(1));
+    assert!(library.shelf().books().is_empty());
+    assert!(marks::load(&dir.state(), id).unwrap().favourite);
+    assert!(marks::load(&dir.state(), id).unwrap().finished);
+    assert_eq!(
+        trace.borrow().iter().map(|e| e.2).collect::<Vec<_>>(),
+        [Cause::Open, Cause::Turn, Cause::Hidden, Cause::Close]
+    );
+    let mut panel = Panel::default();
+    library
+        .run_inputs(PW5, FONT, &limits, &mut panel, [view, tap(951, 650), show])
+        .unwrap();
+    assert_eq!(library.shelf().books().len(), 2);
+    assert!(library.shelf().selected().unwrap().locations[0].ends_with("apple.epub"));
+    let mut panel = Panel::default();
+    library
+        .run_inputs(
+            PW5,
+            FONT,
+            &limits,
+            &mut panel,
+            [tap(340, 602), Event::Command(Back), tap(132, 1530)],
+        )
+        .unwrap();
+    assert_eq!(library.shelf().selected().unwrap().id, Some(id));
+    assert_eq!(store.load(id).unwrap(), Some(anchor));
+    assert_eq!(dir.open().shelf().selected().unwrap().id, Some(id));
+}
+
+#[test]
+fn library_view_scan_can_be_cancelled_after_wake_without_replacing_the_window() {
+    let dir = Directory::new();
+    for n in 0..33 {
+        fs::write(dir.0.join(format!("book-{n}.epub")), EPUB).unwrap()
+    }
+    let (mut library, limits) = paperwhite(&dir);
+    let trace = observe(&mut library);
+    let tap = |x, y| Event::Touch(Tap(x, y));
+    let before = library.shelf().selected().unwrap().locations.clone();
+    let mut panel = Panel::default();
+    library
+        .run_inputs(
+            PW5,
+            FONT,
+            &limits,
+            &mut panel,
+            [
+                tap(460, 1550),
+                tap(230, 234),
+                tap(265, 650),
+                tap(868, 1400),
+                Event::Sleep,
+                tap(868, 1400),
+                Event::Wake,
+                tap(132, 1400),
+            ],
+        )
+        .unwrap();
+    assert_eq!(panel.frames.len(), 7);
+    assert!(panel.frames[1] == panel.frames[6] && panel.frames[4] == panel.frames[5]);
+    assert_eq!(library.shelf().selected().unwrap().locations, before);
+    assert!(trace.borrow().is_empty());
+}
