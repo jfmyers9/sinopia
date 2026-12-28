@@ -125,6 +125,7 @@ struct Script {
     methods: Vec<&'static str>,
     record: String,
     lost_readback: bool,
+    web_echo: bool,
 }
 
 impl Sender for Script {
@@ -157,6 +158,19 @@ impl Sender for Script {
                     update.push_str(",\"timestamp\":123}");
                     123
                 };
+                if self.web_echo {
+                    let pct = update
+                        .split_once(r#""percentage":"#)
+                        .unwrap()
+                        .1
+                        .split(',')
+                        .next()
+                        .unwrap();
+                    update = format!(
+                        r#"{{"document":"{DOC}","percentage":{pct},"progress":"{FIRST}","device":"web","device_id":"bookorbit-web","timestamp":{}}}"#,
+                        timestamp + 5
+                    );
+                }
                 self.record = update;
                 format!(r#"{{"document":"{DOC}","timestamp":{timestamp}}}"#)
             }
@@ -561,4 +575,20 @@ pub(super) fn failed_catalog_release_then_retry(root: &Path, private: bool) {
     };
     assert_eq!(fs::read_dir(root.join("Sinopia/Books")).unwrap().count(), 1);
     assert!(matches!(fetch(form, false), Reply::Duplicate));
+}
+
+#[test]
+fn first_bookorbit_web_echo_reports_in_sync_without_claiming_a_device_receipt() {
+    let (mut worker, script) = scripted("{}".into());
+    script.lock().unwrap().web_echo = true;
+    worker
+        .begin_at(Check::Progress, form(true), path(), book(), LOCAL)
+        .unwrap();
+    assert_eq!(wait(&mut worker), Outcome::Missing);
+    worker
+        .confirm(Transfer::SetNow, path(), book(), LOCAL)
+        .unwrap();
+    assert_eq!(wait(&mut worker), Outcome::Same);
+    assert_eq!(script.lock().unwrap().methods, ["GET", "GET", "PUT", "GET"]);
+    assert!(worker.upload().is_none());
 }

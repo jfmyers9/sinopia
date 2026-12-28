@@ -53,6 +53,28 @@ fn progress(sent: &[u8], host: &str) -> String {
     let auth = format!(
         "HTTP/1.1\r\nHost: {host}\r\nAccept: {media}\r\nX-Auth-User: {user}\r\nX-Auth-Key: ca65c9472573cc381b190e5764039326\r\n"
     );
+    if headers.starts_with("POST ") {
+        assert_eq!(user, "publish");
+        assert_eq!(
+            headers,
+            format!(
+                "POST /api/v1/koreader/plugin/page-stats {auth}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close",
+                body.len()
+            )
+        );
+        assert!(body.contains(&format!(r#""hash":"{doc}""#)));
+        assert!(body.contains(r#""deviceId":"x4-"#));
+        assert!(body.contains(r#""deviceModel":"Sinopia X4 Pro""#));
+        assert!(body.contains(r#""totalPages":1000"#));
+        assert!(!body.contains("progress"));
+        let mut times = body
+            .split(r#""startTime":"#)
+            .skip(1)
+            .map(|v| v.split(',').next().unwrap().parse::<u32>().unwrap());
+        let stamp = times.next().unwrap();
+        assert!(times.next().is_none());
+        return response(&format!(r#"{{"results":[{{"hash":"{doc}","accepted":1,"duplicates":0,"watermark":{stamp}}}],"unmatched":[]}}"#)).replacen("200 OK","201 Created",1);
+    }
     STATE.with_borrow_mut(|phase| {
         let prior = std::mem::replace(phase, Phase::Done);
         if headers.starts_with("GET ") {

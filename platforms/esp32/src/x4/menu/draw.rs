@@ -182,6 +182,7 @@ pub(crate) fn paint(
                 }
                 "Sync"
             }
+            Action::ReadingTime => "BookOrbit reading time",
             Action::Notes => "Notes & links",
             Action::JumpBack => "Jump back",
             Action::Library => "Library",

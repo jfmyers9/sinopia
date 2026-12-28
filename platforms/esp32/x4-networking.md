@@ -18,6 +18,58 @@ contacts a server. Use dummy values because the virtual card stores them.
 The steps below describe the latest build. Round 36 on the test device
 still uses the older setup screens.
 
+## Send reading time to BookOrbit
+
+The connected X4 builds offer a separate, per-book recording and upload
+control. Recording starts off. **Sync** and the Home shortcut still check
+only the position. Neither action uploads your reading history.
+
+1. In **Settings → KOReader Sync**, select **BookOrbit**, save the account
+   and remember its password. Use the same EPUB in BookOrbit. If the clock
+   is unset, run a progress check to set it and cancel at the comparison.
+2. Open the book, tap page center, choose **BookOrbit reading time** and
+   select **Start recording**. Choose **Back** to read. With buttons, open
+   the reading menu, press Previous once and hold Next to select. Use the
+   page keys to move between Back, recording and sending.
+3. After reading, open **BookOrbit reading time** again. Check the server
+   and choose **Send reading time**. The destination is the currently saved
+   sync account. Check it before sending, especially on a shared reader.
+   Each press sends up to 128 intervals from this book. If you see
+   **More time to send**, repeat to drain the remaining batches.
+4. **Reading time sent** means BookOrbit accounted for every interval in
+   the batch. Look in the book’s **Reading Log**. BookOrbit groups intervals
+   up to 30 minutes apart and omits sessions under ten seconds. Its session
+   count can differ from the reader’s count of book openings.
+
+**Stop recording** leaves queued intervals available to send. Closing the
+book, sleeping and restarting also preserve the queue. If the request is
+interrupted, check the queue before retrying. BookOrbit recognizes repeated
+events from the same reader, book and account. **Book not matched** means
+you should check the EPUB and its association in BookOrbit. **Time sync
+unavailable** can indicate a server without the page statistics endpoint.
+Standard KOSync and OPDS cannot receive these events.
+
+**Earlier reading.** The first time you start recording, the reader keeps
+a snapshot of the prior book totals under **Before recording · local only**.
+Older saves contain the number of openings, turns and active time per book.
+Calendar days combine all books. Neither record can identify individual
+sessions and their start times. To fill gaps you can date, use **Reading
+Log → Add session** in BookOrbit and enter the start and duration. Leave
+end progress blank if unknown. Check existing entries to avoid counting
+time twice. The reader never converts these totals into invented events.
+
+**Privacy and limits.** Treat the SD card as private. The unencrypted
+`/Sinopia/reading-time` queue holds UTC start seconds, active seconds and
+the displayed book fraction in thousandths. The original five-minute idle
+cap applies. Menus and sleep earn no time. An invalid clock or a full card
+can leave gaps. Each book can hold 8,192 records of 12 bytes (96 KiB).
+A full queue stops accepting more until you finish sending it. Each upload
+reads at most 129 records including the cursor check and can be cancelled
+before network I/O, during EPUB validation or during the request. The
+reader sends the KOReader fingerprint, its existing sync device label,
+model, client version and intervals to `/api/v1/koreader/plugin/page-stats`.
+It never sends the book text or changes the position through this request.
+
 ## Download books from BookOrbit
 
 Choose **Home → Catalog**. With a saved account this opens the catalog
@@ -107,6 +159,9 @@ reopens the EPUB and checks the server again. A changed position requires
 a fresh comparison. The reader displays a restored page before saving it.
 
 **Server updated** means the server confirmed the update on read-back.
+**In sync** can also appear after a send when the exact passage matches
+and BookOrbit attributed the first save to its web reader or adjusted a
+fast device clock. This confirms the position without claiming authorship.
 **Send uncertain** means the server may have changed. Check progress
 again before deciding whether to send. Cancellation cannot recall a
 write that reached the server. BookOrbit records the time of the update.
