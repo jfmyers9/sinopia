@@ -288,6 +288,14 @@ impl<'a> Publication<'a> {
         Ok(Window::start(index, "", input))
     }
 
+    // Open a text stream without reading the first block. Idle pagination
+    // must yield even if the chapter starts with a large hidden subtree.
+    pub(crate) fn text_window(&self, index: usize) -> Result<Window> {
+        let item = self.spine.get(index).ok_or(EpubError::Chapter)?;
+        let input = EntryReader::new(&item.resource, self.limits.chapter_bytes)?;
+        Ok(Window::start(index, &item.title, input))
+    }
+
     pub(crate) fn window(&self, index: usize) -> Result<Option<Window>> {
         let item = self.spine.get(index).ok_or(EpubError::Chapter)?;
         if item.empty.get() {
@@ -296,8 +304,7 @@ impl<'a> Publication<'a> {
         if let Some(active) = self.recent.borrow().upgrade().filter(|s| s.index == index) {
             return Ok(Some(Window::cached(active)));
         }
-        let input = EntryReader::new(&item.resource, self.limits.chapter_bytes)?;
-        let mut window = Window::start(index, &item.title, input);
+        let mut window = self.text_window(index)?;
         window.advance(self, 0)?;
         if window.section.text().is_empty() {
             // A text-only scan may encounter an image-only chapter.
@@ -727,6 +734,62 @@ mod streaming_tests {
             #[cfg(feature = "illustrations")]
             illustrations: false,
             recent: RefCell::default(),
+        }
+    }
+
+    #[test]
+    fn idle_paint_matches_styled_pages_and_highlights_through_the_last_page() {
+        use crate::{
+            PixelFormat,
+            controls::{Change, Command, ReaderScreen},
+        };
+        let xml = format!("<body>{}</body>",
+            "<blockquote>A <em>tide</em> moved in.</blockquote><p>Été, <strong>sun</strong> and water. The wind rose again.</p>".repeat(120));
+        for deflate in [false, true] {
+            let reads = Cell::new(0);
+            let book = Rc::new(publication(&xml, deflate, &reads));
+            let payload = book.spine[0].resource.compressed as usize;
+            let blank = || Frame::with_format(320, 480, PixelFormat::Mono1, 19200).ok();
+            let mut frame = blank().unwrap();
+            let reader =
+                TextReader::from_publication(book, 0, FONT, &frame, TextStyle::new(22)).unwrap();
+            let mut screen = ReaderScreen::new(reader, FONT, 22);
+            screen.set_justified(true);
+            let start = screen.anchor();
+            while screen.prerender_next(blank) {}
+            assert!(screen.next_ready());
+            screen.set_highlights(vec![(start, 2000)]);
+            assert!(!screen.next_ready());
+            while screen.prerender_next(blank) {}
+            screen.set_justified(false);
+            assert!(!screen.next_ready());
+            screen.set_justified(true);
+            let mut turns = 0;
+            loop {
+                let anchor = screen.anchor();
+                for _ in 0..32 {
+                    let before = reads.get();
+                    let more = screen.prerender_next(blank);
+                    assert!(reads.get() - before <= BLOCK);
+                    assert_eq!(screen.anchor(), anchor);
+                    if !more {
+                        break;
+                    }
+                }
+                if !screen.next_ready() {
+                    assert!(screen.reader().is_last());
+                    break;
+                }
+                assert_eq!(screen.handle(Command::Right, &frame), Ok(Change::Turned));
+                assert!(screen.use_prerender(&mut frame));
+                assert!(!screen.use_prerender(&mut frame));
+                let mut painted = blank().unwrap();
+                screen.render(&mut painted, FONT).unwrap();
+                assert_eq!(painted.pixels(), frame.pixels());
+                turns += 1;
+            }
+            assert!(turns > 10);
+            assert_eq!(reads.get(), payload);
         }
     }
 

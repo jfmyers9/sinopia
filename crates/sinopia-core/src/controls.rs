@@ -257,6 +257,7 @@ impl<'a> ReaderScreen<'a> {
 
     /// The host supplies a bounded list of chapter-local ranges for this book.
     pub fn set_highlights(&mut self, ranges: alloc::vec::Vec<(ReadingPosition, u64)>) {
+        self.discard_prerender();
         self.highlights = ranges;
     }
 
@@ -272,6 +273,7 @@ impl<'a> ReaderScreen<'a> {
     /// typography settings and the current reading anchor. On failure, keeps
     /// the previous layout and scale intact.
     pub fn resize(&mut self, frame: &Frame, scale_percent: u16) -> Result<bool, EpubError> {
+        self.discard_prerender();
         let scale = if scale_percent == 0 {
             100
         } else {
@@ -307,6 +309,7 @@ impl<'a> ReaderScreen<'a> {
         layout: LayoutOptions,
         justified: bool,
     ) -> Result<bool, EpubError> {
+        self.discard_prerender();
         if self.menu.is_some() {
             return Ok(false);
         }
@@ -336,7 +339,29 @@ impl<'a> ReaderScreen<'a> {
 
     /// Apply paragraph alignment on the next redraw without changing the anchor.
     pub fn set_justified(&mut self, enabled: bool) {
+        self.discard_prerender();
         self.reader.set_justified(enabled);
+    }
+
+    /// One idle slice for the next page of this streamed chapter. The host
+    /// supplies a spare frame on first use. False means no more work here.
+    pub fn prerender_next(&mut self, allocate: impl FnOnce() -> Option<Frame>) -> bool {
+        !self.menu_open() && self.reader.prerender_next(&self.highlights, allocate)
+    }
+
+    /// True only for a fully painted next page.
+    pub fn next_ready(&self) -> bool {
+        self.reader.next_ready()
+    }
+
+    /// Release speculative storage before opening overlays or changing layout.
+    pub fn discard_prerender(&mut self) {
+        self.reader.discard_prerender();
+    }
+
+    /// After a Next, replace the body once. Draw live decorations afterwards.
+    pub fn use_prerender(&mut self, frame: &mut Frame) -> bool {
+        self.reader.use_prerender(frame)
     }
 
     /// One cancellable background step. The visible page and anchor stay put.
@@ -384,6 +409,7 @@ impl<'a> ReaderScreen<'a> {
     }
 
     pub fn restore(&mut self, position: ReadingPosition) -> Result<bool, EpubError> {
+        self.discard_prerender();
         let restored = self.reader.try_restore_position(position)?;
         if restored {
             self.anchor = position;
@@ -394,6 +420,7 @@ impl<'a> ReaderScreen<'a> {
     /// Jump directly to a chapter by zero-based index, updating the anchor
     /// only when the visible passage changes.
     pub fn jump_to_chapter(&mut self, index: usize) -> Result<bool, EpubError> {
+        self.discard_prerender();
         let moved = self.reader.go_to_chapter(index)?;
         if moved {
             self.anchor = self.reader.position();
@@ -431,6 +458,9 @@ impl<'a> ReaderScreen<'a> {
     }
 
     pub fn handle(&mut self, command: Command, frame: &Frame) -> Result<Change, EpubError> {
+        if self.menu_open() || !matches!(command, Command::Right | Command::Turn(Input::Next)) {
+            self.discard_prerender();
+        }
         let Some(menu) = &mut self.menu else {
             let input = match command {
                 Command::Menu | Command::Select => {

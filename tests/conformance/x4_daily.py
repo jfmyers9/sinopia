@@ -63,6 +63,40 @@ class Daily(unittest.TestCase):
         self.assertEqual([f.read_bytes() for f in again],
                          [f.read_bytes() for f in [page, checking, matched, returned]])
 
+    def test_idle_turns_match_immediate_turns_across_menu_and_wake(self):
+        book = self.root / "preview.epub"
+        with zipfile.ZipFile(BOOK) as src, zipfile.ZipFile(book, "w") as dst:
+            for entry in src.infolist():
+                data = src.read(entry)
+                if entry.filename.endswith("part 1.xhtml"):
+                    paragraphs = "".join(
+                        f"<p>Section {n}. The <em>tide</em> rose against the harbour wall. "
+                        "A light moved slowly across the bay.</p>" for n in range(95))
+                    data = data[:data.index(b"<p>")] + paragraphs.encode() + b"</body></html>"
+                dst.writestr(entry, data)
+
+        def run(name, ticks):
+            folder = self.root / name
+            keys = [LIBRARY, OPEN]
+            for action in [tap(415, 360), "right", "left", MENU, "back", "right", "power"]:
+                keys.extend(["idle"] * ticks)
+                keys.append(action)
+            keys.append("wake")
+            frames = replay(folder / "card", "x4-daily", keys, book=book,
+                            frames=folder / "frames")
+            save, = (folder / "card" / "Sinopia").glob("*.position")
+            return [frame.read_bytes() for frame in frames], save.read_bytes()
+
+        frames, saved = run("foreground", 0)
+        self.assertNotEqual(frames[-4], frames[-3])
+        self.assertEqual(frames[-3], frames[-1])
+        for ticks in [2, 16]:
+            other, position = run(str(ticks), ticks)
+            self.assertEqual(position, saved)
+            self.assertEqual(len(other), len(frames))
+            for i, (actual, expected) in enumerate(zip(other, frames)):
+                self.assertTrue(actual == expected, f"{ticks} idle ticks, frame {i}")
+
     def test_justified_body_and_natural_endings_survive_wake(self):
         book = self.root / "crossing.epub"
         sample = b"""<body><h1>The crossing</h1>

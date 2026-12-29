@@ -198,7 +198,7 @@ pub(crate) fn daily(
         };
         let action = match key {
             Key::Idle => {
-                reader.idle_chapter();
+                reader.idle(&host);
                 continue;
             }
             Key::Wake => continue,

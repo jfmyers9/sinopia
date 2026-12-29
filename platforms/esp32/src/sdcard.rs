@@ -302,6 +302,14 @@ impl<'a> Session<'a> {
         render_screen_with_footer(&mut self.screen, frame, self.reading_footer, self.battery)
     }
 
+    pub(crate) fn prerender_next(&mut self, allocate: impl FnOnce() -> Option<Frame>) -> bool {
+        self.displayed == Some(self.screen.anchor()) && self.screen.prerender_next(allocate)
+    }
+
+    pub(crate) fn discard_prerender(&mut self) {
+        self.screen.discard_prerender();
+    }
+
     pub(crate) fn index_chapter_idle(&mut self) -> bool {
         self.reading_footer && self.screen.index_chapter_idle().unwrap_or(false)
     }
@@ -997,7 +1005,9 @@ pub(super) fn render_screen_with_footer(
             let _ = screen.index_chapter(crate::x4::daily::footer::CHAPTER_PAGE_LIMIT);
         }
     }
-    render_screen(screen, frame)?;
+    if !screen.use_prerender(frame) {
+        render_screen(screen, frame)?;
+    }
     if !screen.menu_open() {
         screen.reader().underline_links(frame);
         if reading_footer {

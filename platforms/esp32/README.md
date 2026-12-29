@@ -615,6 +615,21 @@ cargo +esp build --locked --offline --release --features x4-connected
 
 ### Page turn performance
 
+After 500 ms without input on a reading page, the X4 Pro prepares one
+forward page in the current chapter. It checks for input between slices
+spaced 50 ms apart. A slice attempts layout with at most one 4 KiB decoder
+step or paints up to three lines. The idle chapter count continues once
+the page is ready or skipped. A turn never waits for preparation to finish.
+
+The optional frame uses 48,000 bytes of PSRAM. The board requires 512 KiB
+free and a contiguous 128 KiB block before starting, then verifies the
+actual frame address. The reader limits speculative decoding to eight
+blocks and the saved page text to 8 KiB. Large pages, failed allocations,
+chapter transitions and backward turns use normal rendering. Menus and
+layout changes release the preview. Only a real Next commits the layout
+and adds the live footer and link underlines. The display must still
+acknowledge the frame before the save and statistics advance.
+
 To measure on the host with a generated EPUB and temporary card, run
 
 ```sh
@@ -627,8 +642,15 @@ already indexed. Each turn includes the host save and a screen checksum.
 gives the turn index, host step, isolated page paint and two QY plane
 scans in microseconds, then paint allocation count, peak live bytes
 during paint and CRCs for the text and displayed frame. Paint and scan
-are separate replays. Do not sum them with the step. Neither benchmark
-models panel waits, physical SD or driver allocations.
+are separate replays. Do not sum them with the step.
+
+`measure_prerender` alternates immediate and prepared runs on identical
+fresh cards. Each `AHEAD` row gives paragraph count, trial, turn, whether
+preparation ran, time to the display call, total step, idle work, slowest
+idle slice (all times in microseconds), idle ticks, peak additional Rust
+heap bytes during preparation and the displayed CRC. Idle work excludes
+the scheduler delays. The test compares positions, turn counts and CRCs.
+The benchmarks exclude panel waits, physical SD and driver allocations.
 
 On the reader, compare the same passages and type settings before and
 after a change. Record at least two full refresh cycles and separate

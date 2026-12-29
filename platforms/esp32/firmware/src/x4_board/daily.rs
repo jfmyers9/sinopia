@@ -56,6 +56,10 @@ impl Host for Board {
     }
 
     #[cfg(not(test))]
+    fn prerender_memory_available(&self) -> bool {
+        crate::memory::prerender_memory_available()
+    }
+    #[cfg(not(test))]
     fn cover_memory_available(&self) -> bool {
         crate::memory::cover_memory_available()
     }
@@ -254,7 +258,7 @@ fn read(
                     && !board.touch.as_ref().is_some_and(touch::Touch::tracking)
                 {
                     idle_at = reader
-                        .idle_chapter()
+                        .idle(board)
                         .then(|| panel.0.now_ms().saturating_add(50));
                 }
                 continue;

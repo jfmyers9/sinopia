@@ -2,6 +2,37 @@
 
 ## X4 Pro page turn performance
 
+### Idle prerendering on the X4 Pro simulator
+
+The firmware and daily simulator prepare one page ahead within a chapter.
+The [release comparison](../platforms/esp32/README.md#page-turn-performance)
+used 264 forward turns per column on the same Mac. Each of 11 trials
+turned 12 pages in each of two generated chapters (15 and 81 pages).
+Both chapter counts were complete before timing. The baseline used
+`61473af4` with the same timing probe. The updated build alternated
+immediate and prepared runs to isolate the effect of the cache.
+
+| Host latency | Baseline | Immediate Next | Prepared Next |
+| --- | ---: | ---: | ---: |
+| Median input to display call | 553.5 µs | 559 µs | 62 µs |
+| 95th percentile to display call | 763 µs | 777 µs | 89 µs |
+| Median step including host save | 10.950 ms | 11.001 ms | 10.459 ms |
+
+All 264 prepared turns matched the baseline frame checksums. Immediate
+and prepared turns also matched positions and turn counts. Preparation
+took a median eight ticks and 480.5 µs of work outside the input path.
+Peak additional Rust heap during preparation was 109,238 bytes, including
+the spare frame and any decoder allocations. This excludes stack, driver
+memory and allocator overhead.
+
+The prepared path cut median time to the display call by 88.8% and
+median host step time by 4.5%. The test lets the preview finish before
+every prepared Next. It does not measure real reading hit rates, physical
+SD saves, e-ink timing or battery life. The physical trial below predates
+prerendering.
+
+### Glyph and transfer optimizations
+
 Compared with `52a879c6` using the [release benchmarks](../platforms/esp32/README.md#page-turn-performance)
 on the same Mac. Times below are medians of host samples.
 

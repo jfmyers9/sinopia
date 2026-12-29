@@ -1025,16 +1025,47 @@ impl<'a> TextReader<'a> {
 
     fn paint_page(&self, frame: &mut Frame, ranges: &[Range<usize>], mut ink: mono::Ink) {
         frame.clear();
-        let (mut start, lines) = self.visible_lines();
-        let page_start = start;
-        let page = self.page_text();
-        let spans = self.source.spans();
-        for (i, line) in lines.iter().enumerate() {
+        self.paint_lines(frame, ranges, &mut ink, 0..usize::MAX, None);
+    }
+
+    // The foreground and idle painter share every positioning and ink decision.
+    fn paint_lines(
+        &self,
+        frame: &mut Frame,
+        ranges: &[Range<usize>],
+        ink: &mut mono::Ink,
+        subset: Range<usize>,
+        preview: Option<&pages::Page>,
+    ) {
+        let (page_start, lines, page, spans, source) = if let Some(p) = preview {
+            (
+                0,
+                p.lines.as_slice(),
+                p.text.as_str(),
+                p.spans.as_slice(),
+                p.text.as_str(),
+            )
+        } else {
+            let (base, lines) = self.visible_lines();
+            (
+                base,
+                lines,
+                self.page_text(),
+                self.source.spans(),
+                self.source.text(),
+            )
+        };
+        let mut start = if subset.start == 0 {
+            page_start
+        } else {
+            lines[subset.start - 1].end
+        };
+        for (i, line) in lines.iter().enumerate().take(subset.end).skip(subset.start) {
             let end = line.end;
             let font = self.metrics.typeface(line.heading);
             let top = self.metrics.top() + line.top;
             let baseline = top as f32 + font.ascent();
-            let text = self.source.text()[start..end].trim_end();
+            let text = source[start..end].trim_end();
             if line.blockquote && self.metrics.quote_indent > 0 {
                 let bar_x = self.metrics.left() + self.metrics.quote_indent / 4;
                 let bar_w = (usize::from(self.metrics.font_size) / 12).clamp(1, 3);
@@ -1073,7 +1104,7 @@ impl<'a> TextReader<'a> {
             } else {
                 self.metrics.draw_styled_line(
                     frame,
-                    &mut ink,
+                    ink,
                     line.heading,
                     place,
                     baseline,

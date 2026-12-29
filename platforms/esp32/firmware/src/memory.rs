@@ -19,6 +19,14 @@ fn heap(caps: u32) -> sys::multi_heap_info_t {
     info
 }
 
+// The 48,000-byte spare must also pass the board's PSRAM address check.
+// Leave room for a separate chapter index decoder and foreground reads.
+#[cfg(feature = "x4-daily")]
+pub fn prerender_memory_available() -> bool {
+    let external = heap(sys::MALLOC_CAP_SPIRAM);
+    external.largest_free_block >= 128 * 1024 && external.total_free_bytes >= 512 * 1024
+}
+
 // Grayscale decode is optional. Leave space for reader state, decoder
 // scratch, the compressed input and the next display allocation.
 #[cfg(feature = "x4-daily")]
