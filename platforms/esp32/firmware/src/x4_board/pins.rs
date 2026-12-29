@@ -207,6 +207,17 @@ impl Bus for Pins {
         Ok(())
     }
 
+    fn write_band(&mut self, rows: &[[u8; 100]; 8]) -> io::Result<()> {
+        #[cfg(feature = "x4-daily")]
+        if let Some(spi) = &mut self.spi {
+            return spi.write(true, rows.as_flattened());
+        }
+        for row in rows {
+            self.write(true, row)?;
+        }
+        Ok(())
+    }
+
     fn busy(&self) -> bool {
         !high(BUSY_N)
     }

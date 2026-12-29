@@ -86,7 +86,7 @@ impl<T: Transport> Display for Driver<T> {
 /// One 100-byte scratch row, no heap allocation. Each callback follows 800
 /// bit samples and can stop the transfer immediately by returning an error.
 pub fn scan<E>(frame: &Frame, write: impl FnMut(usize, &[u8]) -> Result<(), E>) -> Result<(), E> {
-    rows(frame, 0..WIDTH, false, write)
+    rows(frame, 0..WIDTH, write)
 }
 
 /// Send native rows 479 through 0 for bottom-up controllers. Each row
@@ -95,29 +95,72 @@ pub fn scan_reversed<E>(
     frame: &Frame,
     write: impl FnMut(usize, &[u8]) -> Result<(), E>,
 ) -> Result<(), E> {
-    rows(frame, (0..WIDTH).rev(), false, write)
+    rows(frame, (0..WIDTH).rev(), write)
 }
 
 /// QY UC8179 DTM2 on the X4 Pro. The gate order is already reversed by
 /// the controller. Wire row x runs from portrait y=0 to 799, MSB first.
 pub fn scan_qy<E>(
     frame: &Frame,
-    write: impl FnMut(usize, &[u8]) -> Result<(), E>,
+    mut write: impl FnMut(usize, &[u8]) -> Result<(), E>,
 ) -> Result<(), E> {
-    rows(frame, 0..WIDTH, true, write)
+    scan_qy_bands(frame, |first, rows| {
+        for (n, row) in rows.iter().enumerate() {
+            write(first + n, row)?;
+        }
+        Ok(())
+    })
+}
+
+/// Same wire order as [`scan_qy`], batching eight adjacent rows per write.
+/// A failed band ends the scan before the next source column is read.
+pub fn scan_qy_bands<E>(
+    frame: &Frame,
+    mut write: impl FnMut(usize, &[[u8; HEIGHT / 8]; 8]) -> Result<(), E>,
+) -> Result<(), E> {
+    debug_assert_eq!((frame.width(), frame.height()), (WIDTH, HEIGHT));
+    debug_assert_eq!(frame.format(), PixelFormat::Mono1);
+
+    // Transpose eight columns together. Read each source byte once per
+    // plane and keep just eight wire rows (800 bytes) on the stack.
+    let (groups, _) = frame.pixels().as_chunks::<{ 8 * STRIDE }>();
+    let mut rows = [[0u8; HEIGHT / 8]; 8];
+    for column in 0..STRIDE {
+        for (i, group) in groups.iter().enumerate() {
+            let half = |offset| {
+                let at = |n: usize| group[(offset + n) * STRIDE + column];
+                let mut v = u32::from_be_bytes([at(0), at(1), at(2), at(3)]);
+                // Swap adjacent bits between rows, then pairs two rows
+                // apart. Each high/low nibble now holds four vertical pixels.
+                let pairs = (v ^ (v >> 7)) & 0x00aa_00aa;
+                v ^= pairs ^ (pairs << 7);
+                let quads = (v ^ (v >> 14)) & 0x0000_cccc;
+                v ^ quads ^ (quads << 14)
+            };
+            let top = half(0);
+            let bottom = half(4);
+            let left = (top & 0xf0f0_f0f0) | ((bottom >> 4) & 0x0f0f_0f0f);
+            let right = ((top << 4) & 0xf0f0_f0f0) | (bottom & 0x0f0f_0f0f);
+            for n in 0..4 {
+                rows[n][i] = left.to_be_bytes()[n];
+                rows[n + 4][i] = right.to_be_bytes()[n];
+            }
+        }
+        write(column * 8, &rows)?;
+    }
+    Ok(())
 }
 
 fn rows<E>(
     frame: &Frame,
     order: impl Iterator<Item = usize>,
-    top_first: bool,
     mut write: impl FnMut(usize, &[u8]) -> Result<(), E>,
 ) -> Result<(), E> {
     debug_assert_eq!((frame.width(), frame.height()), (WIDTH, HEIGHT));
     debug_assert_eq!(frame.format(), PixelFormat::Mono1);
 
     // Eight portrait rows supply one native byte. Pack the top pixel into
-    // the low bit, then choose the wire's byte and bit direction together.
+    // the low bit and send the bottom group first.
     let (groups, _) = frame.pixels().as_chunks::<{ 8 * STRIDE }>();
     let mut row = [0u8; HEIGHT / 8];
     for x in order {
@@ -128,11 +171,7 @@ fn rows<E>(
             for bit in 0..8 {
                 packed |= ((group[bit * STRIDE + column] >> shift) & 1) << bit;
             }
-            if top_first {
-                row[i] = packed.reverse_bits();
-            } else {
-                row[HEIGHT / 8 - 1 - i] = packed;
-            }
+            row[HEIGHT / 8 - 1 - i] = packed;
         }
         write(x, &row)?;
     }
@@ -145,6 +184,41 @@ mod tests {
 
     fn white() -> Frame {
         Frame::with_format(480, 800, PixelFormat::Mono1, 48_000).unwrap()
+    }
+
+    #[test]
+    fn qy_matches_every_source_pixel_and_stops_at_the_failed_row() {
+        let mut frame = white();
+        let mut seed: u32 = 37;
+        for y in 0..HEIGHT {
+            for x in 0..WIDTH {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                frame.set_gray(x, y, if seed >> 31 == 0 { 0 } else { 255 });
+            }
+        }
+        let mut calls = 0;
+        scan_qy::<()>(&frame, |x, row| {
+            assert_eq!(x, calls);
+            calls += 1;
+            for y in 0..HEIGHT {
+                let white = row[y / 8] & (0x80 >> (y % 8)) != 0;
+                assert_eq!(white, frame.gray_at(x, y) == 255, "{x},{y}");
+            }
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(calls, WIDTH);
+        for fail in [0, 7, 8, 259, 479] {
+            let mut calls = 0;
+            assert_eq!(
+                scan_qy(&frame, |x, _| {
+                    calls += 1;
+                    if x == fail { Err(x) } else { Ok(()) }
+                }),
+                Err(fail)
+            );
+            assert_eq!(calls, fail + 1);
+        }
     }
 
     #[test]

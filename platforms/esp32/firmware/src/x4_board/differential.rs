@@ -127,6 +127,10 @@ impl<B: Bus> Bus for Polling<'_, B> {
         self.0.write(data, bytes)
     }
 
+    fn write_band(&mut self, rows: &[[u8; 100]; 8]) -> io::Result<()> {
+        self.0.write_band(rows)
+    }
+
     fn busy(&self) -> bool {
         self.0.busy()
     }

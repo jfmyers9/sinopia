@@ -1,7 +1,7 @@
 //! Physical X4 Pro. Only the QY UC8179 signature documented by FreeInk
 //! 564922d is supported. See the board notes for hardware references.
 use sinopia_core::{Display, Frame, PixelFormat};
-use sinopia_esp32::x4::panel::scan_qy;
+use sinopia_esp32::x4::panel::scan_qy_bands;
 #[cfg(any(test, not(any(feature = "x4-inspect", feature = "x4-offline"))))]
 use sinopia_esp32::{
     waveshare::Button,
@@ -43,6 +43,12 @@ trait Bus {
     fn reset(&mut self, high_ms: u32, low_ms: u32, settle_ms: u32) -> io::Result<()>;
     fn read(&mut self, command: u8, bytes: &mut [u8]) -> io::Result<()>;
     fn write(&mut self, data: bool, bytes: &[u8]) -> io::Result<()>;
+    fn write_band(&mut self, rows: &[[u8; 100]; 8]) -> io::Result<()> {
+        for row in rows {
+            self.write(true, row)?;
+        }
+        Ok(())
+    }
     fn busy(&self) -> bool;
     fn delay(&mut self, ms: u32);
     fn now_ms(&self) -> u64;
@@ -134,14 +140,15 @@ impl<B: Bus> Panel<B> {
 
     fn plane(&mut self, command: u8, frame: &Frame) -> io::Result<()> {
         self.0.command(command, &[])?;
-        scan_qy(frame, |_, bytes| self.0.write(true, bytes))?;
+        scan_qy_bands(frame, |_, rows| self.0.write_band(rows))?;
         self.white_rows(120)
     }
 
     fn white_rows(&mut self, count: usize) -> io::Result<()> {
-        const WHITE: [u8; 100] = [0xff; 100];
-        for _ in 0..count {
-            self.0.write(true, &WHITE)?;
+        const WHITE: [[u8; 100]; 8] = [[0xff; 100]; 8];
+        debug_assert!(count.is_multiple_of(8));
+        for _ in 0..count / 8 {
+            self.0.write_band(&WHITE)?;
         }
         Ok(())
     }
