@@ -8,6 +8,7 @@ use crate::{
 mod breaks;
 mod jump;
 mod layout;
+mod mono;
 mod pages;
 mod search;
 #[cfg(feature = "shaping")]
@@ -1019,6 +1020,10 @@ impl<'a> TextReader<'a> {
     /// Ignore invalid boundaries and clip ranges at the end of the page.
     /// The ranges are borrowed and never retained by the reader.
     pub fn render_highlights(&self, frame: &mut Frame, ranges: &[Range<usize>]) {
+        self.paint_page(frame, ranges, mono::Ink::new(frame.format()));
+    }
+
+    fn paint_page(&self, frame: &mut Frame, ranges: &[Range<usize>], mut ink: mono::Ink) {
         frame.clear();
         let (mut start, lines) = self.visible_lines();
         let page_start = start;
@@ -1058,6 +1063,7 @@ impl<'a> TextReader<'a> {
             #[cfg(not(feature = "shaping"))]
             let plain = true;
             if plain
+                && frame.format() == PixelFormat::Gray8
                 && spans.is_empty()
                 && place.extra == 0.0
                 && !self.metrics.options.bold
@@ -1067,6 +1073,7 @@ impl<'a> TextReader<'a> {
             } else {
                 self.metrics.draw_styled_line(
                     frame,
+                    &mut ink,
                     line.heading,
                     place,
                     baseline,
@@ -1749,6 +1756,7 @@ impl<'a> Metrics<'a> {
     fn draw_styled_line(
         &self,
         frame: &mut Frame,
+        ink: &mut mono::Ink,
         heading: bool,
         place: Placement,
         baseline: f32,
@@ -1782,7 +1790,13 @@ impl<'a> Metrics<'a> {
             let baseline = baseline + run.shift();
             let position = point(place.left as f32 + x, baseline);
             let glyph = id.with_scale_and_position(run.font.scale().y * run.factor(), position);
-            if let Some(outline) = run.font.outline_glyph(glyph) {
+            let bold = run.bold || self.options.bold;
+            let outline = if !heading && run.variant == 0 && run.script.is_empty() && !run.italic {
+                ink.paint_or_outline(frame, run.font, glyph, if bold { bold_dx } else { 0 })
+            } else {
+                run.font.outline_glyph(glyph)
+            };
+            if let Some(outline) = outline {
                 let corner = outline.px_bounds().min;
                 outline.draw(|dx, dy, coverage| {
                     let py = corner.y as i32 + dy as i32;
@@ -1794,7 +1808,7 @@ impl<'a> Metrics<'a> {
                     };
                     let px = corner.x as i32 + dx as i32 + shear;
                     frame.blend_black(px, py, coverage);
-                    if run.bold || self.options.bold {
+                    if bold {
                         frame.blend_black(px + bold_dx, py, coverage);
                     }
                 });

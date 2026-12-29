@@ -1,6 +1,8 @@
 use alloc::vec::Vec;
 use core::fmt;
 
+pub(crate) const MONO_INK: f32 = 0.40;
+
 #[derive(Debug, Eq, PartialEq)]
 pub enum FrameError {
     Empty,
@@ -215,7 +217,7 @@ impl Frame {
             PixelFormat::Mono1 => {
                 // A uniform cutoff keeps stems continuous. Never erase ink
                 // when the next outline overlaps an existing glyph.
-                if coverage >= 0.40 {
+                if coverage >= MONO_INK {
                     self.set_bit(x, y, false);
                 }
             }
