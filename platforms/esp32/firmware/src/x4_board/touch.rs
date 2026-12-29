@@ -203,6 +203,14 @@ impl Touch {
         Ok(())
     }
 
+    #[cfg(all(feature = "x4-daily", not(test)))]
+    pub(super) fn tracking(&self) -> bool {
+        matches!(
+            self.contact,
+            Contact::Tracking { .. } | Contact::Home { .. }
+        )
+    }
+
     /// At most one status byte, one eight-byte point and one clear.
     pub(super) fn poll(&mut self) -> io::Result<Option<Event>> {
         let mut report = [0; 10];

@@ -9,6 +9,32 @@ and reopen it after restarting. The same passage is visible, the book
 is first in Continue Reading, and the reading session is counted once.
 The entire flow works offline with directional controls, select and back.
 
+## Round 45 · Full-featured, high-performance dictionaries
+
+Integrated from local main `f8c9574a`. [Install the original extracted
+GCIDE set](dictionaries.md#install-on-a-device) with its compressed data,
+HTML definitions and synonym index. Numbered installations keep working.
+The device builds checkpoints at first use and reuses them on return.
+See [measurements and physical checks](parity.md#round-45--dictionaries).
+
+| Owner | Scope and acceptance |
+| --- | --- |
+| Dictionaries · `codex/dictionaries` | Shared StarDict index, optional synonym probes, resumable validation and reusable checkpoints. Test stale and malformed inputs. |
+| Hardware · `codex/hardware` | Shared device adapter for X4 Pro, Waveshare and Kindle. Discover named sets, reuse validated indexes across lookups and restarts, recover from changes and test cancellation. |
+| Web · `codex/web` | Browser import of DictZip and synonyms through WASM. Test accessible definition and error flows. |
+| Integration · `codex/x4-calendar-integration` | Shared chunk decoding, HTML, long definitions, Desktop and installer, cross-platform fixtures, review, device build and benchmarks. |
+
+For the X4 Pro aim for under 50 ms per repeat lookup, under 250 ms
+for a first lookup with saved checkpoints and less than 256 KiB additional
+working memory. Measure first validation separately. Check page turns
+with and without a dictionary. Host results cannot establish SD timing.
+
+The next physical check is to load the original package in a new named
+folder alongside the existing converted copy. Compare lookup before and
+after Power sleep, page through a long definition and confirm dismissal
+keeps the same passage. Measure stack headroom, heap and first and repeat
+timings on the real SD card before treating the targets as met.
+
 ## Round 44 · Footnotes and internal navigation
 
 Integrated from local main `7b23116` with Desktop changes through

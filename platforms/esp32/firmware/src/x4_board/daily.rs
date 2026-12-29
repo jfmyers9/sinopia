@@ -56,6 +56,10 @@ impl Host for Board {
     }
 
     #[cfg(not(test))]
+    fn prerender_memory_available(&self) -> bool {
+        crate::memory::prerender_memory_available()
+    }
+    #[cfg(not(test))]
     fn cover_memory_available(&self) -> bool {
         crate::memory::cover_memory_available()
     }
@@ -214,15 +218,18 @@ fn read(
     }
     let mut turns = 0_u8;
     let mut next_input = 0;
+    let mut index_pacer = input::IndexPacer::default();
+    let mut idle_at = Some(panel.0.now_ms().saturating_add(500));
     loop {
         let serial = board.usb.wait(reader.usb_active());
-        if !serial {
+        let validating = reader.app().session().tools().loading();
+        if !serial && index_pacer.should_sleep(validating) {
             std::thread::sleep(std::time::Duration::from_millis(Buttons::POLL_MS));
         }
         let now = panel.0.now_ms();
-        // A USB interrupt may wake us several times per button interval.
+        // USB and validation can both advance several times per button interval.
         // Keep touch and the fallback key debouncer at their normal rate.
-        let fresh = if !serial || now >= next_input {
+        let fresh = if (!serial && !validating) || now >= next_input {
             next_input = now.saturating_add(Buttons::POLL_MS);
             if let Some(device) = &mut board.touch {
                 device.selecting = reader.selecting();
@@ -245,10 +252,21 @@ fn read(
         let action = match keyboard.next(fresh) {
             Some(action) => action,
             None if reader.loading() => Input::Reader(Event::Poll),
-            None => continue,
+            None => {
+                if idle_at.is_some_and(|at| now >= at)
+                    && !keys.held()
+                    && !board.touch.as_ref().is_some_and(touch::Touch::tracking)
+                {
+                    idle_at = reader
+                        .idle(board)
+                        .then(|| panel.0.now_ms().saturating_add(50));
+                }
+                continue;
+            }
         };
         let light_before = reader.levels();
         let step = keyboard.step(&mut reader, board, panel, action, &mut sample)?;
+        idle_at = Some(panel.0.now_ms().saturating_add(500));
         #[cfg(feature = "x4-connected")]
         if let Some(utc) = super::network::take_network_time() {
             if board

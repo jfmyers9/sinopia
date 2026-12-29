@@ -1022,7 +1022,7 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
         } else if self.overlay.is_open() {
             // The word picker leaves the page behind it interactive. Only
             // unclaimed contacts inside that page may select another word.
-            let gesture = if let Some(layout) = self.lookup.layout.get_mut().as_ref()
+            let command = if let Some(layout) = self.lookup.layout.get_mut().as_ref()
                 && let Gesture::Tap(x, y) | Gesture::Hold(x, y) = gesture
             {
                 if let Some(hit) = layout.hit(x, y) {
@@ -1035,18 +1035,12 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
                 let Some((x, y)) = layout.viewport.page_point(frame, x, y) else {
                     return Change::None;
                 };
-                if matches!(gesture, Gesture::Tap(..)) {
-                    Gesture::Tap(x, y)
-                } else {
-                    Gesture::Hold(x, y)
-                }
+                self.overlay.select_word_at(self.screen.reader(), x, y)
             } else {
-                gesture
+                self.overlay
+                    .touch_command(self.screen.reader(), frame, gesture)
             };
-            let Some(command) = self
-                .overlay
-                .touch_command(self.screen.reader(), frame, gesture)
-            else {
+            let Some(command) = command else {
                 return Change::None;
             };
             command
@@ -1155,7 +1149,12 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
                 command,
                 Command::Up | Command::Down | Command::Left | Command::Right
             )
-            && let Some(page) = self.lookup.layout.get_mut().as_ref().and_then(|l| l.page)
+            && let Some(page) = self
+                .lookup
+                .layout
+                .get_mut()
+                .as_ref()
+                .and_then(|l| l.current(&self.overlay))
         {
             let change = self.overlay.turn_definition(page, command);
             return self.overlay_changed(change);

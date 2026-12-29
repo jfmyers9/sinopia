@@ -70,6 +70,10 @@ pub trait Host {
     fn usb(&mut self) -> Option<&mut dyn UsbSerial> {
         None
     }
+    /// Room for a spare mono page, glyph masks and decoder scratch.
+    fn prerender_memory_available(&self) -> bool {
+        true
+    }
     /// Skip optional artwork when the device cannot comfortably hold a JPEG.
     fn cover_memory_available(&self) -> bool {
         true
@@ -357,6 +361,27 @@ impl<'a> Reader<'a> {
     /// Allows the board to poll serial more often than ordinary input.
     pub fn usb_active(&self) -> bool {
         matches!(self.overlay.as_ref().map(|o| &o.view), Some(View::Usb(panel)) if panel.active())
+    }
+
+    /// One cancellable slice between input polls. Prioritize the likely
+    /// next turn, then finish the chapter count, even when RAM is tight.
+    pub fn idle(&mut self, host: &impl Host) -> bool {
+        if !self.reading() || self.loading() {
+            return false;
+        }
+        self.app.session.prerender_next(|| {
+            if host.prerender_memory_available() {
+                frame(host).ok()
+            } else {
+                None
+            }
+        }) || self.app.session.index_chapter_idle()
+    }
+
+    /// Run only between input polls. Never present solely to update a total.
+    /// A later page render or an explicit progress request uses the result.
+    pub fn idle_chapter(&mut self) -> bool {
+        self.reading() && !self.loading() && self.app.session.index_chapter_idle()
     }
 
     pub fn loading(&self) -> bool {
@@ -955,10 +980,14 @@ impl<'a> Reader<'a> {
             Some((raw, hit)) if raw == input => hit,
             _ => self.link_at(input),
         };
+        let mapped = self.map_input(input);
+        if hit.is_some() || self.turn_direction(mapped) != Some(sinopia_core::Input::Next) {
+            self.app.session.discard_prerender();
+        }
         let result = if let Some(note) = hit {
             self.open_note(panel, host, note)
         } else {
-            self.dispatch(panel, self.map_input(input), host)
+            self.dispatch(panel, mapped, host)
         };
         if self.diagnostics_enabled() {
             // Observe new failures only. Idle polls must never flood the log.

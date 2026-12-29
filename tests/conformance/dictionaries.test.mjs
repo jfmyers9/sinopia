@@ -51,3 +51,32 @@ test('desktop and Web read the same two sets installed for a device', t => {
   }
   assert.notEqual(meanings[0], meanings[1]);
 });
+
+test('original DictZip, HTML and synonym files survive device install and match Web', async t => {
+  const { compressedDictionary } = await import('../../platforms/web/e2e/dictionary-fixture.mjs');
+  const { writeFileSync } = await import('node:fs');
+  const root = mkdtempSync(join(tmpdir(), 'sinopia-dictzip-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const state = join(root, 'Sinopia');
+  mkdirSync(state);
+  const example = 'Salt & fresh water. '.repeat(900).trimEnd();
+  const files = compressedDictionary('<b>Sea</b><p>' + example.replaceAll('&', '&amp;') + '</p>');
+  for (const {name, buffer} of files) writeFileSync(join(root, name), buffer);
+  cli('install', join(root, 'Coast.ifo'), state, '3');
+  const [syn, data, ifo, idx] = files.map(({name, buffer}) => {
+    const installed = readFileSync(join(state, name.replace('Coast.', 'dictionary3.')));
+    assert.deepEqual(installed, buffer);
+    return installed;
+  });
+  const job = new DictionaryImport(ifo, idx.length, data.length, syn.length);
+  t.after(() => job.free());
+  for (const bytes of [idx, data, syn]) job.append(bytes);
+  const ready = job.step();
+  assert.ok(ready);
+  t.after(() => ready.free());
+  for (const query of ['sea', 'Ocean']) {
+    const text = cli('lookup', join(state, 'dictionary3.ifo'), query);
+    assert.equal(text, 'Sea\n' + example);
+    assert.equal(ready.lookup(query), text);
+  }
+});

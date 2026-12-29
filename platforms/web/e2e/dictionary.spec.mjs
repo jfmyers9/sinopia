@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { dictionary } from './dictionary-fixture.mjs';
+import { compressedDictionary, dictionary } from './dictionary-fixture.mjs';
 
 function controls(page) {
   const dialog = page.getByRole('dialog', { name: 'Dictionary' });
@@ -95,6 +95,37 @@ test('four local sources switch, replace and remove without changing the page, h
   await expect(button('Choose files')).toBeVisible();
   await expect(source).toBeHidden();
   await expect(button('Look up')).toBeDisabled();
+});
+
+test('a compressed synonym opens inert, scrollable HTML text without leaving the passage', async ({ page }) => {
+  const { dialog, source, result, pick, find } = controls(page);
+  await page.goto('/');
+  const content = page.locator('#content');
+  await expect(content).not.toBeEmpty();
+  await page.locator('#file').setInputFiles({
+    name: 'water.txt', mimeType: 'text/plain',
+    buffer: Buffer.from('Ocean Sea. '.repeat(200)),
+  });
+  await expect(content).toContainText('Ocean');
+  const passage = await content.textContent();
+  await page.keyboard.press('d');
+  const traffic = [];
+  page.on('request', request => traffic.push(request.url()));
+  const body = '<p><b>Sea</b> &amp; shore</p><p>&lt;img src=/bad&gt;</p>' +
+    '<p>Open water.</p>'.repeat(900) + '<p>Last line.</p>';
+  await pick('Choose files', compressedDictionary(body));
+  await expect(source).toHaveValue('0');
+  await find('Ocean', /^Sea & shore[\s\S]*Last line\.$/);
+  await expect(result).toHaveAccessibleName('Definition from 1 · Coast');
+  await expect(result.locator('*')).toHaveCount(0);
+  await result.press('End');
+  await expect.poll(() => result.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+  await find('Sea', /Last line\.$/);
+  expect(await result.evaluate(el => el.scrollTop)).toBe(0);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(content).toHaveText(passage);
+  expect(traffic).toEqual([]);
 });
 
 test('cancel during a replacement read preserves the selected source and suppresses a late result', async ({ page }) => {

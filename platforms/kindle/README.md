@@ -334,12 +334,13 @@ preview visible, and display rejection before a jump or return is saved.
 
 ### Look up words offline
 
-With the simulator closed, put an uncompressed plain-text StarDict set
-directly in `$state`. The first slot uses `dictionary.ifo`,
+With the simulator closed, put an extracted [StarDict set](../../docs/dictionaries.md#install-on-a-device)
+in `$state/Dictionaries/GCIDE/` or another named folder one level down.
+Keep matching `.ifo`, `.idx`, `.dict` or `.dict.dz` and optional `.syn` together.
+Numbered sets directly in `$state` take precedence. The first slot uses `dictionary.ifo`,
 `dictionary.idx` and `dictionary.dict`. For a second set, use
 `dictionary2.ifo`, `dictionary2.idx` and `dictionary2.dict`. Two more
-slots use the stems `dictionary3` and `dictionary4`. Keep each trio
-together. Use 32-bit offsets and `sametypesequence=m`.
+slots use the stems `dictionary3` and `dictionary4`. Use 32-bit offsets and `sametypesequence=m` or `h`.
 
 In the [Paperwhite touch reader](device/PW5.md#offline-dictionaries), hold
 a word to open a sheet opposite the selection. Tap another source to

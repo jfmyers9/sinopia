@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
+import { compressedDictionary } from './e2e/dictionary-fixture.mjs';
 
 const out = resolve(process.env.CARGO_TARGET_DIR || 'target', 'web');
 const { initSync, DictionaryImport, Reader, WebDictionary } = await import(pathToFileURL(resolve(out, 'sinopia_web.js')));
@@ -149,7 +150,10 @@ test('checks all names and sizes before reading and retains the previous diction
   const parts = [fake('a.ifo'), fake('a.idx'), fake('a.dict')];
   for (const invalid of [
     parts.slice(0, 2), [...parts, parts[0]], [parts[0], parts[0], parts[2]],
-    [parts[0], parts[1], fake('other.dict')], [parts[0], parts[1], fake('a.dict.dz')],
+    [parts[0], parts[1], fake('other.dict')], [parts[0], parts[1], fake('a.dz')],
+    [parts[0], parts[1], fake('a.syn')], [...parts, fake('a.dict.dz')],
+    [...parts, fake('other.syn')], [...parts, fake('a.syn', 8 * 1024 * 1024 + 1)],
+    [parts[0], parts[1], fake('a.dict.dz', 32 * 1024 * 1024 + 1)],
     [fake('a.ifo', 8193), parts[1], parts[2]],
     [parts[0], fake('a.idx', 8 * 1024 * 1024 + 1), parts[2]],
     [parts[0], parts[1], fake('a.dict', 32 * 1024 * 1024 + 1)],
@@ -165,6 +169,48 @@ test('checks all names and sizes before reading and retains the previous diction
   assert.equal(view.find('Sea'), 'Ocean');
   await view.importFiles(fixture([['sea', 'Water']], 'Replacement').files);
   assert.equal(view.find('Sea'), 'Water');
+});
+
+test('DictZip and optional synonyms share the same long HTML definition', async () => {
+  const view = dialog();
+  view.show('Sea Ocean');
+  const body = '<p><b>Sea</b> &amp; shore</p><p>' + 'Wave '.repeat(2400) + 'End.</p>';
+  const files = compressedDictionary(body).map(({ name, buffer }) => new File([buffer], name));
+  await view.importFiles(files);
+  assert.deepEqual(view.warnings, []);
+  const definition = view.find('Sea');
+  assert.match(definition, /^Sea & shore/);
+  assert.match(definition, /Wave End\.$/);
+  assert.ok(definition.length > 8192);
+  assert.equal(view.find('Ocean'), definition);
+  const invalid = new File([Buffer.from('ocean\0\0\0\0\x01')], 'Coast.syn');
+  await view.importFiles([invalid, ...files.slice(1)], true);
+  assert.equal(view.warnings.length, 1);
+  assert.equal(view.find('Ocean'), definition);
+  await view.importFiles(files.slice(1), true);
+  assert.equal(view.warnings.length, 1);
+  assert.equal(view.find('Sea'), definition);
+  assert.equal(view.find('Ocean'), 'No definition found.');
+  view.dispose();
+});
+
+test('WASM limits and validates the complete synonym index before publishing', () => {
+  const { ifo, idx, dict } = fixture([['sea', 'Water']]);
+  const metadata = Buffer.concat([ifo, Buffer.from('\nsynwordcount=1024\n')]);
+  const synonyms = Buffer.from('ocean\0\0\0\0\0'.repeat(1024));
+  assert.throws(() => new DictionaryImport(metadata, idx.length, dict.length, 8 * 1024 * 1024 + 1), /limit/);
+  const job = new DictionaryImport(metadata, idx.length, dict.length, synonyms.length);
+  job.append(idx);
+  job.append(dict);
+  job.append(synonyms.subarray(0, -1));
+  assert.throws(() => job.step(), /read dictionary/);
+  assert.throws(() => job.append(Buffer.alloc(2)), /read dictionary/);
+  job.append(synonyms.subarray(-1));
+  assert.equal(job.step(), undefined);
+  const ready = job.step();
+  assert.equal(ready.lookup('ocean'), 'Water');
+  ready.free();
+  job.free();
 });
 
 test('bounded file slices and validation batches reach the last entry', async t => {
@@ -300,11 +346,14 @@ test('a replacement counts its predecessor against 64 MiB before any new read', 
   let reads = 0;
   const fake = (ext, size) => ({ name: 'Large.' + ext, size, slice() { reads++; throw Error('read'); } });
   const large = [fake('ifo', 1), fake('idx', 8 * MiB), fake('dict', 32 * MiB)];
+  const compressed = [fake('ifo', 1), fake('idx', 1), fake('dict.dz', 32 * MiB), fake('syn', 8 * MiB)];
   for (const replace of [false, true]) {
-    await view.importFiles(large, replace);
-    assert.match(view.result.textContent, /64 MiB/);
-    assert.equal(reads, 0);
-    assert.equal(view.find('Sea'), 'Ocean');
+    for (const pending of [large, compressed]) {
+      await view.importFiles(pending, replace);
+      assert.match(view.result.textContent, /64 MiB/);
+      assert.equal(reads, 0);
+      assert.equal(view.find('Sea'), 'Ocean');
+    }
   }
   view.remove.click();
   assert.equal(view.lookup.disabled, true);

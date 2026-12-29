@@ -37,13 +37,7 @@ impl Item {
     }
 
     fn files(&self) -> impl Iterator<Item = PathBuf> + '_ {
-        let dictionary = self.path.extension().is_some_and(|s| s == "ifo");
-        std::iter::once(self.path.clone()).chain(
-            DICTIONARY[1..]
-                .iter()
-                .filter(move |_| dictionary)
-                .map(|(ext, _)| self.path.with_extension(ext)),
-        )
+        std::iter::once(self.path.clone()).chain(self.siblings.iter().cloned())
     }
 
     fn token(&self) -> io::Result<String> {

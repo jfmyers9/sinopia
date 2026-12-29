@@ -1,5 +1,6 @@
 //! Chapter pagination over a sliding input window. The committed page owns
 //! its text so indexing, seeking and failed reads cannot disturb the display.
+mod prerender;
 use super::{Line, Metrics};
 use crate::{
     CacheKey, EpubError, Publication,
@@ -139,6 +140,34 @@ pub(super) struct Page {
     pub links: Option<Vec<Range<usize>>>,
 }
 
+impl Page {
+    fn finish(
+        &mut self,
+        w: &Window,
+        metrics: &Metrics<'_>,
+        number: usize,
+        range: Range<usize>,
+    ) -> Result<()> {
+        let local = range.start - w.base..range.end - w.base;
+        let text = &w.section.text()[local.clone()];
+        self.text
+            .try_reserve_exact(text.len())
+            .map_err(|_| EpubError::Limit)?;
+        self.text.push_str(text);
+        self.spans = slice_spans(w.spans(), local)?;
+        if metrics.justified {
+            metrics.balance(&mut self.lines, 0, text, &self.spans);
+        }
+        #[cfg(feature = "references")]
+        {
+            self.links = w.links(range.clone());
+        }
+        self.number = number;
+        self.range = range;
+        Ok(())
+    }
+}
+
 pub(super) struct Pages {
     pub chapter: usize,
     pub title: String,
@@ -146,6 +175,11 @@ pub(super) struct Pages {
     index: Index,
     window: Option<Window>,
     first_end: usize,
+    // An optional idle scan must never evict the live decoder. Its results
+    // go into the same bounded sparse index used by forward navigation.
+    idle: Option<Window>,
+    idle_failed: bool,
+    ahead: prerender::Cache,
 }
 
 impl Pages {
@@ -155,6 +189,9 @@ impl Pages {
             title: window.section.title().into(),
             window: Some(window),
             first_end: 0,
+            idle: None,
+            idle_failed: false,
+            ahead: Default::default(),
             index: Index::default(),
             visible: Page::default(),
         };
@@ -164,6 +201,9 @@ impl Pages {
 
     pub(super) fn relayout(&mut self, book: &Publication<'_>, metrics: &Metrics<'_>) -> Result<()> {
         // At startup the first window is already live. Do not restart its decoder.
+        self.idle = None;
+        self.idle_failed = false;
+        self.ahead = Default::default();
         self.index = Index::default();
         self.visible = Page::default();
         self.first_end = self.measure(book, metrics, 0, 0, true)?;
@@ -226,6 +266,7 @@ impl Pages {
                 };
                 end = line.end;
                 if let Some(dst) = &mut page {
+                    dst.lines.try_reserve(1).map_err(|_| EpubError::Limit)?;
                     dst.lines.push(line);
                 }
             }
@@ -311,34 +352,72 @@ impl Pages {
         };
         let mut snapshot = Page::default();
         let end = Self::layout(&mut w, book, metrics, start, show.then_some(&mut snapshot))?;
-        if page == self.index.count {
-            self.index.append(end, w.done() && end == w.end());
-            if page > 0 && (self.index.complete || self.index.count.is_multiple_of(16)) {
-                self.index.save(book, self.chapter, metrics, self.first_end);
-            }
-        }
         if show {
-            let local = start - w.base..end - w.base;
-            let text = &w.section.text()[local.clone()];
-            let spans = slice_spans(w.spans(), local);
-            if metrics.justified {
-                metrics.balance(&mut snapshot.lines, 0, text, &spans);
-            }
-            self.visible = Page {
-                number: page,
-                range: start..end,
-                #[cfg(feature = "references")]
-                links: w.links(start..end),
-                text: text.into(),
-                spans,
-                ..snapshot
-            };
+            snapshot.finish(&w, metrics, page, start..end)?;
+            self.visible = snapshot;
         }
+        self.record(book, metrics, page, end, w.done() && end == w.end());
         if self.title != w.section.title() {
             self.title = w.section.title().into();
         }
         self.window = Some(w);
         Ok(end)
+    }
+
+    fn record(
+        &mut self,
+        book: &Publication<'_>,
+        metrics: &Metrics<'_>,
+        page: usize,
+        end: usize,
+        last: bool,
+    ) {
+        if page == self.index.count {
+            self.index.append(end, last);
+            if self.index.complete {
+                self.idle = None;
+            }
+            if page > 0 && (self.index.complete || self.index.count.is_multiple_of(16)) {
+                self.index.save(book, self.chapter, metrics, self.first_end);
+            }
+        }
+    }
+
+    // At most one layout attempt and one 4 KiB decoder step. A normal
+    // turn can overtake the scan between ticks. Skip already indexed
+    // text, keeping only paragraph context, even on markup-only blocks.
+    pub fn idle_step(&mut self, book: &Publication<'_>, metrics: &Metrics<'_>) -> Result<bool> {
+        if self.index.complete || self.idle_failed {
+            return Ok(false);
+        }
+        self.idle_failed = true;
+        let start = self.index.end;
+        let mut w = match self.idle.take() {
+            Some(w) => w,
+            None => {
+                #[cfg(feature = "illustrations")]
+                if book.illustrations {
+                    // Illustrated windows can require synchronous setup.
+                    return Ok(false);
+                }
+                book.search_window(self.chapter)?
+            }
+        };
+        if w.end() >= start
+            && let Some(end) = Self::layout_ready(&w, metrics, start, None)?
+        {
+            self.index.append(end, w.done() && end == w.end());
+        } else {
+            if w.done() {
+                return Err(EpubError::Archive);
+            }
+            w.scan_step(book, start.saturating_sub(3))?;
+        }
+        if !self.index.complete {
+            self.idle = Some(w);
+        }
+        self.idle_failed = false;
+        Ok(!self.index.complete)
     }
 
     pub fn index_more(
@@ -390,6 +469,9 @@ impl Pages {
     }
 
     pub fn next(&mut self, book: &Publication<'_>, metrics: &Metrics<'_>) -> Result<()> {
+        if self.commit_prepared(book, metrics) {
+            return Ok(());
+        }
         self.measure(
             book,
             metrics,

@@ -79,6 +79,7 @@ impl<'a> Sheet<'a> {
         let size = 43. * width as f32 / 1200.;
         Ok(overlay.definition_page(
             if self.full { 20 } else { 5 },
+            width,
             |s| face.fit(size, s, width * 1060 / 1200),
             draw,
         ))

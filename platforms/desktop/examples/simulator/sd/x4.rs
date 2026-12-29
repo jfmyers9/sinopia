@@ -197,6 +197,10 @@ pub(crate) fn daily(
             continue;
         };
         let action = match key {
+            Key::Idle => {
+                reader.idle(&host);
+                continue;
+            }
             Key::Wake => continue,
             Key::Home | Key::HoldHome => {
                 let mut pad = input::Contact::default();

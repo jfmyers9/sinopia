@@ -78,12 +78,13 @@ pub(super) fn copy(set: &Set, root: &Path, base: &str) -> Result<()> {
     if !root.symlink_metadata()?.is_dir() {
         return Err("Expected an existing state directory without a symbolic link.".into());
     }
-    let parts = [
-        (root.join(format!("{base}.dict")), &set.data),
-        (root.join(format!("{base}.idx")), &set.index),
-        (root.join(format!("{base}.ifo")), &set.ifo),
-    ];
-    for (path, _) in &parts {
+    let file = |ext: &str| root.join(format!("{base}.{ext}"));
+    let mut parts = vec![(file(set.data_ext), &set.data), (file("idx"), &set.index)];
+    if let Some(syn) = &set.syn {
+        parts.push((file("syn"), syn));
+    }
+    parts.push((file("ifo"), &set.ifo));
+    for path in ["ifo", "idx", "dict", "dict.dz", "syn"].map(file) {
         match path.symlink_metadata() {
             Ok(_) => return Err("Dictionary slot is not empty. Choose another slot.".into()),
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}

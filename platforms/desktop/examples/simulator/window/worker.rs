@@ -118,7 +118,16 @@ impl Drop for Panel {
     }
 }
 
+#[cfg(test)]
 pub(super) fn start(
+    notify: impl Fn(Event) -> bool + Send + 'static,
+    run: impl FnOnce(&mut Panel, &mut dyn Iterator<Item = Key>) -> io::Result<()> + Send + 'static,
+) -> io::Result<(Controls, JoinHandle<io::Result<()>>)> {
+    start_with_idle(false, notify, run)
+}
+
+pub(super) fn start_with_idle(
+    idle: bool,
     notify: impl Fn(Event) -> bool + Send + 'static,
     run: impl FnOnce(&mut Panel, &mut dyn Iterator<Item = Key>) -> io::Result<()> + Send + 'static,
 ) -> io::Result<(Controls, JoinHandle<io::Result<()>>)> {
@@ -143,14 +152,32 @@ pub(super) fn start(
                 ack: received,
                 cancelled: false,
             };
+            let mut waiting = false;
             let mut keys = std::iter::from_fn(move || {
                 // Odd only while waiting. Retire the ticket before the
                 // single producer can observe an empty queue again.
-                request.fetch_add(1, Ordering::Release);
-                if trace_input {
-                    eprintln!("Simulator input ready");
+                if !waiting {
+                    request.fetch_add(1, Ordering::Release);
+                    if trace_input {
+                        eprintln!("Simulator input ready");
+                    }
                 }
-                let key = input.recv().ok();
+                // Idle work never presents. Keep the same contact ticket
+                // across timeouts so a long press can still be released.
+                let key = if idle {
+                    let ms = if waiting { 50 } else { 500 };
+                    match input.recv_timeout(std::time::Duration::from_millis(ms)) {
+                        Ok(key) => Some(key),
+                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                            waiting = true;
+                            return Some(Key::Idle);
+                        }
+                        Err(_) => None,
+                    }
+                } else {
+                    input.recv().ok()
+                };
+                waiting = false;
                 request.fetch_add(1, Ordering::Release);
                 let key = key?;
                 pending.fetch_sub(1, Ordering::Release);

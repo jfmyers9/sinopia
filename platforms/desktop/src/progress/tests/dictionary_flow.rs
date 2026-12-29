@@ -152,6 +152,11 @@ fn fluid_dictionary_pages_and_retargets_the_same_word_without_leaving_the_modal(
     paint(&view, &mut pixels);
     assert_ne!(pixels, first);
     let second = pixels.clone();
+    // Consecutive keys can precede the next window redraw.
+    assert_eq!(view.command(Command::Down, &frame), Change::Redraw);
+    assert_eq!(view.command(Command::Up, &frame), Change::Redraw);
+    paint(&view, &mut pixels);
+    assert_eq!(pixels, second);
     assert_eq!(
         window_click(&mut view, &frame, (1040, 700), 980, 660),
         Change::Redraw
@@ -200,6 +205,11 @@ fn fluid_dictionary_pages_and_retargets_the_same_word_without_leaving_the_modal(
         view.overlay.selected_word(view.screen.reader()),
         Some("harbour")
     );
+    assert_eq!(
+        window_click(&mut view, &frame, (1040, 700), 350, 2),
+        Change::None
+    );
+    assert!(view.overlay.is_open());
     // "Clock" is at x=137 on the page, 140 pixels inside the window.
     assert_eq!(
         window_click(&mut view, &frame, (1040, 700), 277, 44),

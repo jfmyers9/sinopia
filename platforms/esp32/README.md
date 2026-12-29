@@ -448,11 +448,17 @@ a row goes directly to the removal prompt with **Cancel** selected.
 The two types share 32 local slots per book.
 
 **Reading footer.** Tap the footer for book progress, chapter shortcuts
-and Contents. The left number counts pages in this chapter at the
-current text size. For longer chapters, `p. N` shows the page until the
-total is known. The line and center percentage estimate how far the end
-of the page is through the book, weighted by chapter size. They do not
-determine the saved passage or sync position. The battery appears on the
+and Contents. The left count (`13 / 81`) shows the page and chapter total
+at the current text size. While the reader counts a long chapter between
+inputs, `p. 13 · ~15%` gives an estimate within that chapter. The exact
+count appears on the next redraw without an extra e-ink refresh.
+
+Short ticks on the progress line mark chapter boundaries. Two taller
+ticks bracket the current chapter. Chapters follow EPUB spine files,
+so several headings in one file share a range. Nearby ticks can merge.
+The line and center percentage estimate how far the end of the page is
+through the book, weighted by chapter size. They do not determine the
+saved passage or sync position. The battery appears on the
 right when the gauge is available. It updates on startup, when you open
 light settings and every eight turns.
 
@@ -626,14 +632,76 @@ cargo +esp build --locked --offline --release --features x4-fast
 cargo +esp build --locked --offline --release --features x4-connected
 ```
 
+### Page turn performance
+
+After 500 ms without input on a reading page, the X4 Pro prepares one
+forward page in the current chapter. It checks for input between slices
+spaced 50 ms apart. A slice attempts layout with at most one 4 KiB decoder
+step or paints up to three lines. The idle chapter count continues once
+the page is ready or skipped. A turn never waits for preparation to finish.
+
+The optional frame uses 48,000 bytes of PSRAM. The board requires 512 KiB
+free and a contiguous 128 KiB block before starting, then verifies the
+actual frame address. The reader limits speculative decoding to eight
+blocks and the saved page text to 8 KiB. Large pages, failed allocations,
+chapter transitions and backward turns use normal rendering. Menus and
+layout changes release the preview. Only a real Next commits the layout
+and adds the live footer and link underlines. The display must still
+acknowledge the frame before the save and statistics advance.
+
+To measure on the host with a generated EPUB and temporary card, run
+
+```sh
+cargo test --locked --release -p sinopia-esp32 --features catalog --test x4_chapter_progress measure -- --ignored --nocapture --test-threads=1
+```
+
+`measure_chapters` covers 264 turns with the short and long chapters
+already indexed. Each turn includes the host save and a screen checksum.
+`measure_turn_stages` reports 48 additional turns. Each `STAGES` row
+gives the turn index, host step, isolated page paint and two QY plane
+scans in microseconds, then paint allocation count, peak live bytes
+during paint and CRCs for the text and displayed frame. Paint and scan
+are separate replays. Do not sum them with the step.
+
+`measure_prerender` alternates immediate and prepared runs on identical
+fresh cards. Each `AHEAD` row gives paragraph count, trial, turn, whether
+preparation ran, time to the display call, total step, idle work, slowest
+idle slice (all times in microseconds), idle ticks, peak additional Rust
+heap bytes during preparation and the displayed CRC. Idle work excludes
+the scheduler delays. The test compares positions, turn counts and CRCs.
+The benchmarks exclude panel waits, physical SD and driver allocations.
+
+The daily firmware stages the position in the usual FAT `.new` file
+after the panel asserts BUSY on a page turn. The same reader task does
+the write and sync. It does not rotate the primary or backup, record a
+turn or advance reading time until the display succeeds. A failed panel
+can leave an unpublished scratch file. A failed stage keeps the ordinary
+pending-save retry. The simulator runs the same work on the first busy
+sample. The board keeps the original BUSY deadline, but a slow SD call
+can delay the next poll.
+
+On the reader, compare the same passages and type settings before and
+after a change. Record at least two full refresh cycles and separate
+partial and full results. Pair `X4 refresh` with the following `X4 step`
+for each turn. The step covers sampled input through post-display work,
+excluding key debounce. Transfer includes encoding and old-plane sync.
+Panel time includes power sequencing. The preceding `X4 phases` line
+splits out power-on, refresh command to BUSY completion, staging and
+power-off. Staging overlaps the waveform and must not be added to it.
+The trace verifier also accepts older captures without these lines.
+Check image clarity, input count,
+save and resume, internal memory and minimum stack alongside latency.
+See [measurements](../../docs/parity.md#x4-pro-page-turn-performance).
+
 ### Hardware reference and limits
 
 The hardware reference is FreeInk SDK revision
 `564922d1cf4d66f6df3829c3ffb94c171f7d143e`. Its
 `docs/xteink-x4pro-support.md`, `BoardConfig.h` XTEINK_X4_PRO profile,
 `XteinkDetect.cpp`, `Uc8179Driver.{cpp,h}` and `UcVcom.cpp` supply
-the pin mapping, probe timing and full monochrome profile. No SDK source
-or binary is linked.
+the pin mapping, probe timing and full monochrome profile. No SDK library
+is linked. The separate bench profile uses the attributed register data
+in [reader_lut.rs](firmware/src/x4_board/reader_lut.rs).
 
 - The [GPIO bus](firmware/src/x4_board/pins.rs) uses SCLK 12, bidirectional
   data 11, CS 13, DC 18, reset 14 and BUSY_N 6. Software SPI is mode 0,
@@ -643,15 +711,20 @@ or binary is linked.
   or disagreement stop before controller initialization.
 - After both probes and controller initialization, `x4-daily` hands the
   clock and data pins to [SPI2](firmware/src/x4_board/pins/spi.rs) at
-  16 MHz. The 100-byte row travels in two FIFO transfers of 64 and 36
-  bytes under one chip select. Only one transaction can be pending.
-  A timeout stops the write. Both daily profiles use SPI2. The other
-  physical profiles keep the software bus.
+  16 MHz. The driver requests DMA and sends eight 100-byte rows per
+  transaction. The CPU encodes the next eight rows while the previous
+  transfer runs. It waits for completion before reusing the single DMA
+  slot, and drains the last white band before any other command. If
+  initialization fails it tries the FIFO path before
+  any transmission, sending each row in two chunks of 64 and 36 bytes
+  under one chip select. Check `X4 SPI dma=true` at startup. Only one
+  transaction can be pending. A timeout stops the write. Other physical
+  profiles keep the software bus.
 - The drive profile uses S3 stock 26120701 settings, including the SDK's
   documented `0x14` VCOM fallback after power-on. This is a fixed profile,
   with no measurement, calibration lookup, custom waveform or NVS write.
   Do not select it for a panel requiring different calibration.
-- One 48,000-byte PSRAM framebuffer feeds the 100-byte row encoder.
+- One 48,000-byte PSRAM framebuffer feeds an eight-row encoder.
   The controller addresses 800 × 600. DTM2 receives portrait columns
   0 to 479, top pixel first, followed by 120 white rows. The old plane
   is 600 white rows for a full refresh. This rotates the initial
@@ -663,6 +736,15 @@ or binary is linked.
   next refresh after five partials is full. Startup, wake, menus and
   uncertain controller state require a full cycle. No extra framebuffer
   or custom waveform table is needed. Check for ghosting on real glass.
+- The optional `x4-bench-lut` comparison profile selects FreeInk's
+  stock-derived S3 B/W transition tables only for differential reader
+  turns. Normal firmware builds omit the module. Both paths keep the
+  explicit old-plane copy, the same voltage and the same cleanup interval.
+  Compare ordinary and full turns separately, with at least five seconds
+  between forward presses. Check a dense page followed by a nearly empty
+  page in identical light. Inspect fine strokes, margins and white space
+  before the sixth turn and after cleanup. Stop on any regression. Host
+  traces cannot establish contrast, retention or a faster waveform.
 - BUSY_N must go low within 50 ms of the refresh and return high within
   30 seconds. Power-on and power-off also have bounded idle waits.
   A failed transfer stops the reading loop. After a power-on attempt,
@@ -1004,9 +1086,18 @@ card's `/Sinopia` directory for a card book. It saves per-book totals in
 
 ### Offline dictionaries on microSD
 
-Power off before removing the card. On a computer, copy each matching
-StarDict set to an empty slot in `/Sinopia`. Give all three files the
-same base name. For example, two sets use these files.
+On X4 Pro, open [USB Drive](../../docs/usb.md#usb-drive). For a card
+reader, power off before removing the card. Copy a StarDict folder such
+as `GCIDE` to `/Sinopia/Dictionaries/`. Inside that folder, keep the
+matching `.ifo`, `.idx`, `.dict` or `.dict.dz`, and optional `.syn` files.
+Unpack the outer archive first. The reader supports StarDict 2.4.2 and
+3.0.0 with 32-bit offsets, plain text or HTML and DictZip compression.
+
+The reader discovers files directly in `Dictionaries` and one directory
+below. It checks at most 128 entries total and up to eight subfolders,
+skipping hidden names. Four sets fit. Existing numbered sets keep their
+slots, and named sets fill the remaining positions in path order.
+For example, the older layout with two sets still works.
 
 ```text
 /Sinopia/dictionary.ifo    /Sinopia/dictionary.idx    /Sinopia/dictionary.dict
@@ -1019,11 +1110,9 @@ the repository root with a fresh output directory. Copy the six files
 into empty slots as shown above. Open *The Tide Clock* from the card and
 compare **Harbour** in **Dictionary 1** and **Dictionary 2**.
 
-The remaining slots are `dictionary3` and `dictionary4`. Use uncompressed
-StarDict 2.4.2 or 3.0.0 with 32-bit offsets and plain UTF-8 definitions
-(`sametypesequence=m`). Eject the card safely, insert it with power off
-and open a book from the card. The bundled sample has no dictionary
-storage. Lookups stay local.
+Eject the drive safely and open a book from the card. On X4 Pro, hold
+a word and tap **Define**. Lookups stay local. For button navigation
+on Waveshare, follow these steps.
 
 1. Hold Up and Down together, release both, then press Down once and
    tap Middle for **Dictionary**. A single installed set opens directly.
@@ -1035,14 +1124,24 @@ storage. Lookups stay local.
    next word and tap Middle for a second lookup. Hold Middle to close
    from either the selection or the definition and resume reading.
 
-Only the selected index and data files stay open alongside the EPUB.
-The [device limits](../../docs/architecture.md#shared-filesystem-reading-tools)
-are 8 KiB of metadata, 250,000 records in an 8 MiB index, 2 GiB minus
-one byte of data and 8 KiB per definition. The firmware checks input
-between batches of at most 64 records. Intermediate batches cause no
-panel refresh. Closing releases the dictionary and its sparse index.
-The reader reuses the same 48,000-byte frame. Check the `tools` memory
-readings on hardware for actual stack and heap use.
+The first lookup validates up to 64 records per step. Intermediate
+steps cause no redraw. Each index allows 250,000 records in 8 MiB.
+Definitions are limited to 128 KiB before formatting. Dismissal closes
+all dictionary files and can retain one set of sparse checkpoints.
+For multi-step sets, the reader also tries to save up to 64 KiB plus
+a header in `/Sinopia/word-index-N.bin`. A failed cache write leaves
+lookup available. The cache uses file stamps and samples from each
+index. On FAT, if you replace files while preserving their names, sizes
+and timestamps, remove the matching cache file before ejecting.
+
+To benchmark a local GCIDE installation on the host, set
+`SINOPIA_GCIDE` to the absolute path of the folder containing
+`stardict.ifo`, `stardict.idx`, `stardict.dict.dz` and `stardict.syn`.
+Run `cargo test --locked --release -p sinopia-esp32 --features catalog --test x4_dictionary bench::gcide -- --ignored --nocapture`.
+The test copies these files to a disposable card and times page turns
+and Define through frame presentation. Heap measurements start before
+selection. They exclude earlier allocations, stack and OS buffers. Host
+timings exclude hardware scheduling, physical SD and panel refresh.
 
 To verify, turn once and note the `TURN` checksum. Open Statistics, return
 to reading, then try Dictionary and return again. Each `TOOLS Closed`

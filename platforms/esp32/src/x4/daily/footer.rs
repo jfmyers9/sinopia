@@ -31,7 +31,46 @@ enum Align {
 /// Safe to re-run in place when only battery status changes.
 pub(crate) fn draw(
     frame: &mut Frame,
+    reader: &TextReader<'_>,
+    battery: Option<(u8, bool)>,
+) -> Result<(), TextError> {
+    draw_status(
+        frame,
+        reader.progress(),
+        reader.estimated_chapter_percent(),
+        battery,
+    )?;
+    if reader.chapter_count() > 1
+        && let Some(current) = reader.chapter_index()
+    {
+        let mut previous = None;
+        reader.chapter_boundaries(|index, permille| {
+            let x = LEFT + (BAR_WIDTH * usize::from(permille) + 500) / 1000;
+            let active = index == current || index == current + 1;
+            // Thin out dense boundaries without hiding the active pair.
+            if !active
+                && (index == 0
+                    || index == reader.chapter_count()
+                    || previous.is_some_and(|p| x < p + 6))
+            {
+                return;
+            }
+            previous = Some(x);
+            if active {
+                fill(frame, x - 3, BAR_Y - 6, 6, 14, PAPER);
+                fill(frame, x - 1, BAR_Y - 6, 3, 14, INK);
+            } else {
+                fill(frame, x - 1, BAR_Y - 3, 2, 9, INK);
+            }
+        });
+    }
+    Ok(())
+}
+
+fn draw_status(
+    frame: &mut Frame,
     progress: ReadingProgress,
+    estimate: Option<u8>,
     battery: Option<(u8, bool)>,
 ) -> Result<(), TextError> {
     if (frame.width(), frame.height(), frame.format()) != (480, 800, PixelFormat::Mono1) {
@@ -58,6 +97,7 @@ pub(crate) fn draw(
     // Left: chapter page count (exact once chapter pagination completes).
     let pages = match progress.chapter_pages {
         Some(total) => format!("{} / {}", progress.page, total),
+        None if let Some(pct) = estimate => format!("p. {} · ~{pct}%", progress.page),
         None => format!("p. {}", progress.page),
     };
     stamp(frame, &mut strip, LEFT, TEXT_Y, 19, &pages, Align::Left)?;
@@ -209,6 +249,10 @@ pub(super) fn picker(frame: &mut Frame, anchored: bool) -> Result<(), TextError>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn draw(f: &mut Frame, p: ReadingProgress, b: Option<(u8, bool)>) -> Result<(), TextError> {
+        draw_status(f, p, None, b)
+    }
 
     fn frame() -> Frame {
         Frame::with_format(480, 800, PixelFormat::Mono1, 48_000).unwrap()

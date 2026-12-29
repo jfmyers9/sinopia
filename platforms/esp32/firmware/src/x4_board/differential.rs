@@ -1,7 +1,7 @@
 //! QY UC8179 only. FreeInk 564922d Uc8179Driver::startBwRefresh and
 //! displayFinish describe the factory monochrome partial sequence. We
-//! deliberately avoid reader-specific RAM tables and windowed updates.
-use super::{Bus, Frame, Panel, io};
+//! keep that path unless the separate lab build selects reader tables.
+use super::{Bus, Frame, PageTurn, Panel, io};
 
 #[cfg(test)]
 mod tests;
@@ -46,6 +46,7 @@ impl<B: Bus> Panel<B> {
         self.1.enabled() && self.1.remaining > 0
     }
 
+    #[cfg(test)]
     pub(super) fn present_turn(&mut self, frame: &Frame) -> io::Result<()> {
         self.update(frame, true)
     }
@@ -74,15 +75,32 @@ impl<B: Bus> Panel<B> {
     }
 
     pub(super) fn update(&mut self, frame: &Frame, eligible: bool) -> io::Result<()> {
+        self.update_inner(frame, eligible, None)
+    }
+
+    pub(super) fn reader_turn(
+        &mut self,
+        frame: &Frame,
+        prepare: &mut dyn FnMut(),
+    ) -> io::Result<()> {
+        self.update_inner(frame, true, Some(PageTurn { prepare }))
+    }
+
+    fn update_inner(
+        &mut self,
+        frame: &Frame,
+        eligible: bool,
+        turn: Option<PageTurn<'_>>,
+    ) -> io::Result<()> {
         if !self.1.enabled() {
-            return self.draw(frame, false);
+            return self.draw(frame, false, turn);
         }
         let remaining = self.1.remaining;
         let partial = eligible && self.partial_turn();
         // Fail closed before the first fallible operation. DTM1 is only
         // trusted after BUSY, the full copy and power-off all succeeded.
         self.1.remaining = 0;
-        self.draw(frame, partial)?;
+        self.draw(frame, partial, turn)?;
         self.1.remaining = if partial {
             remaining - 1
         } else {
@@ -125,6 +143,14 @@ impl<B: Bus> Bus for Polling<'_, B> {
 
     fn write(&mut self, data: bool, bytes: &[u8]) -> io::Result<()> {
         self.0.write(data, bytes)
+    }
+
+    fn write_band(&mut self, rows: &[[u8; 100]; 8]) -> io::Result<()> {
+        self.0.write_band(rows)
+    }
+
+    fn drain_bands(&mut self) -> io::Result<()> {
+        self.0.drain_bands()
     }
 
     fn busy(&self) -> bool {

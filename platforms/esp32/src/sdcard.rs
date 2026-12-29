@@ -303,6 +303,18 @@ impl<'a> Session<'a> {
         render_screen_with_footer(&mut self.screen, frame, self.reading_footer, self.battery)
     }
 
+    pub(crate) fn prerender_next(&mut self, allocate: impl FnOnce() -> Option<Frame>) -> bool {
+        self.displayed == Some(self.screen.anchor()) && self.screen.prerender_next(allocate)
+    }
+
+    pub(crate) fn discard_prerender(&mut self) {
+        self.screen.discard_prerender();
+    }
+
+    pub(crate) fn index_chapter_idle(&mut self) -> bool {
+        self.reading_footer && self.screen.index_chapter_idle().unwrap_or(false)
+    }
+
     pub(crate) fn shows_footer(&self) -> bool {
         self.reading_footer
     }
@@ -312,7 +324,7 @@ impl<'a> Session<'a> {
         frame: &mut Frame,
     ) -> core::result::Result<(), sinopia_core::TextError> {
         if self.reading_footer && !self.screen.menu_open() {
-            crate::x4::daily::footer::draw(frame, self.screen.reader().progress(), self.battery)?;
+            crate::x4::daily::footer::draw(frame, self.screen.reader(), self.battery)?;
         }
         Ok(())
     }
@@ -491,7 +503,20 @@ impl<'a> Session<'a> {
         } else {
             self.render_page(frame)?;
         }
-        display.present(frame)?;
+        let mut staged = None;
+        if change == Change::Turned
+            && effects.save_position
+            && self.path.is_some()
+            && let Some(card) = self.card.as_ref().filter(|c| c.mounted_shelf)
+        {
+            let book = self.screen.reader().book_id();
+            let position = self.screen.anchor();
+            display.present_with_work(frame, &mut || {
+                staged = Some(card.progress.stage_fat_position(book, position));
+            })?;
+        } else {
+            display.present(frame)?;
+        }
         self.acknowledge(previous, effects);
         let (Some(card), Some(_)) = (&mut self.card, &self.path) else {
             return Ok(change);
@@ -499,7 +524,10 @@ impl<'a> Session<'a> {
         let book = self.screen.reader().book_id();
         if effects.save_position {
             let position = self.screen.anchor();
-            let result = card.progress.save(book, position);
+            let result = match staged {
+                Some(result) => result.and_then(|commit| commit()),
+                None => card.progress.save(book, position),
+            };
             self.pending.position = result.is_err().then_some(position);
             if let Err(error) = result {
                 println!(
@@ -956,13 +984,24 @@ pub(super) fn render_screen_with_footer(
     battery: Option<(u8, bool)>,
 ) -> core::result::Result<(), sinopia_core::TextError> {
     if reading_footer && !screen.menu_open() {
-        let _ = screen.index_chapter(crate::x4::daily::footer::CHAPTER_PAGE_LIMIT);
+        // Avoid decoding tens of pages on the input path for large items.
+        // Keep instant totals for small chapters and let idle ticks finish the rest.
+        let r = screen.reader();
+        if !r
+            .publication()
+            .zip(r.chapter_index())
+            .is_some_and(|(book, i)| book.spine()[i].expanded() > 32 * 1024)
+        {
+            let _ = screen.index_chapter(crate::x4::daily::footer::CHAPTER_PAGE_LIMIT);
+        }
     }
-    render_screen(screen, frame)?;
+    if !screen.use_prerender(frame) {
+        render_screen(screen, frame)?;
+    }
     if !screen.menu_open() {
         screen.reader().underline_links(frame);
         if reading_footer {
-            crate::x4::daily::footer::draw(frame, screen.reader().progress(), battery)?;
+            crate::x4::daily::footer::draw(frame, screen.reader(), battery)?;
         }
     }
     Ok(())

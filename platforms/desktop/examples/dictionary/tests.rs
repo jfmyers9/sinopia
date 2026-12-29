@@ -247,3 +247,62 @@ fn failed_last_copy_removes_only_our_partial_files() {
     assert_eq!(fs::read(&other).unwrap(), b"keep");
     assert_eq!(fs::read_dir(&f.state).unwrap().count(), 1);
 }
+
+#[test]
+fn unpublished_sidecars_reserve_the_slot_and_ambiguous_sets_are_rejected() {
+    for ext in ["syn", "dict.dz"] {
+        let f = Fixture::new();
+        let sibling = f.state.join(format!("dictionary.{ext}"));
+        fs::write(&sibling, "other data").unwrap();
+        assert!(f.install("1").is_err());
+        assert_eq!(fs::read_to_string(&sibling).unwrap(), "other data");
+        assert_eq!(fs::read_dir(&f.state).unwrap().count(), 1);
+    }
+    let f = Fixture::new();
+    fs::write(f.ifo.with_extension("dict.dz"), "other data").unwrap();
+    assert!(f.install("1").is_err());
+    assert!(f.empty());
+}
+
+/// End-to-end regression using a locally supplied archive, never downloaded
+/// or embedded. Duplicate keys and aliases can legitimately share a result.
+#[test]
+#[ignore = "requires original extracted GCIDE files and release optimization"]
+fn all_gcide_headwords_and_aliases_after_restore() {
+    use std::io::{BufRead, BufReader, Read};
+    let root = PathBuf::from(std::env::var_os("SINOPIA_GCIDE").unwrap());
+    let set = Set::open(&root.join("stardict.ifo")).unwrap();
+    let (rows, dict) = set.validate().unwrap();
+    let cache = dict.checkpoints().unwrap();
+    drop(dict);
+    let dict = StarDict::begin_open(
+        set.ifo.reader().unwrap(),
+        set.index.reader().unwrap(),
+        set.data.reader().unwrap(),
+        OPEN_HEAP,
+    )
+    .unwrap()
+    .with_synonyms(set.syn.as_ref().unwrap().reader().unwrap())
+    .unwrap()
+    .restore(&cache)
+    .unwrap();
+    assert_eq!(rows, 119_587);
+    for (ext, size, expected) in [("idx", 8, 108_121), ("syn", 4, 11_466)] {
+        let mut input = BufReader::new(File::open(root.join(format!("stardict.{ext}"))).unwrap());
+        let mut word = Vec::new();
+        let mut count = 0;
+        while input.read_until(0, &mut word).unwrap() != 0 {
+            assert_eq!(word.pop(), Some(0));
+            let name = std::str::from_utf8(&word).unwrap();
+            assert!(dict.lookup(name).unwrap().is_some(), "missing {name}");
+            input.read_exact(&mut [0; 8][..size]).unwrap();
+            count += 1;
+            word.clear();
+        }
+        assert_eq!(count, expected);
+        eprintln!(
+            "GCIDE {ext}: {count} rows resolved with {} bytes of checkpoints",
+            cache.len()
+        );
+    }
+}

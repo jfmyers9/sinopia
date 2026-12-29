@@ -113,10 +113,11 @@ checks up to 128 entries per kind. The active limits are 32 managed
 fonts and eight dictionaries including launch settings. Including
 disabled copies, the limits are 64 fonts or 256 MiB and 16 dictionaries
 or 512 MiB. Validation loads one font of up to 32 MiB or checks up to
-250,000 dictionary records with a 16 KiB sparse index budget, 8 KiB
-definition buffer and 256 MiB cumulative definition reads. The dictionary
-file limits are 8 KiB for metadata, 8 MiB for the index and 128 MiB for
-data. A reading session can borrow font bytes until it ends, so disabling
+250,000 records per dictionary index with a 64 KiB sparse index budget.
+The staged copy is checked one definition at a time, reusing the most
+recent inflated chunk. The 256 MiB work limit counts raw entry sizes
+and chunk output. File limits are 8 KiB for metadata, 8 MiB per index
+and 128 MiB for definition data. A reading session can borrow font bytes until it ends, so disabling
 a loaded face retires it on restart.
 
 Remove and Replace recheck the chosen directory and file identities
@@ -998,8 +999,8 @@ effort. A crash can lose time since the last checkpoint.
 
 The [dictionary adapter](../platforms/web/public/dictionary.mjs) reads
 256 KiB chunks and checks up to 1,024 index records before yielding.
-The file limits are 8 KiB for metadata, 8 MiB for the index and 32 MiB
-for definitions. Up to four sets live in the tab. A 64 MiB cap on
+The file limits are 8 KiB for metadata, 8 MiB per index and 32 MiB
+for definition data. Up to four sets live in the tab. A 64 MiB cap on
 combined file sizes includes the pending import and any source being
 replaced. Offsets, temporary buffers, the reader and browser overhead
 are additional. Removing a source or leaving the page frees its WASM
@@ -1039,26 +1040,36 @@ On write failure, the current totals stay in memory until a retry or book
 switch. Unavailable calendar dates are shown as such.
 
 The [dictionary loader](../crates/sinopia-device/src/lexicon.rs) accepts
-uncompressed StarDict 2.4.2 or 3.0.0 with 32-bit offsets and
-`sametypesequence=m`. When the user chooses Dictionary, the loader probes
-four fixed metadata paths in slot order. A single set opens directly.
-The chooser keeps only slot numbers and opens just the selected set.
-Limits are 8 KiB for metadata, 8 MiB and 250,000
-records for the index, 2 GiB minus one byte for data, and 8 KiB per
-definition. The metadata file closes before the index and data files
-open. Validation checks up to 64 records per step and keeps one 32-bit
-offset per 64 entries. The ESP32-S3 reader checks input between steps. The
-synchronous Kindle simulator finishes validation before reading another command.
-Closing releases the files and offsets. Returning from a definition to
-the selected word keeps the validated set open. Reopening the tool
-validates again. The [shared lookup](dictionaries.md#files-and-limits)
-uses up to six bounded spelling probes with one 255-byte scratch buffer.
+StarDict 2.4.2 or 3.0.0 with 32-bit offsets. Legacy slots have priority.
+At lookup or a dictionary count request, inspect up to 128 entries in
+`Dictionaries/` and at most eight direct subfolders. Keep four candidate
+paths, skip links and hidden names and check directory stamps before reuse.
+A single set opens directly. Only the selected set holds file handles.
+Close the metadata before opening the primary index, data and optional
+synonym index. See [file limits](dictionaries.md#files-and-limits).
+
+Validation checks 64 records per poll on devices. The first cold open is
+cancellable between batches on ESP32. X4 samples controls on their
+normal timer and yields at least every 32 batches. The synchronous
+Kindle simulator completes validation before the next command. A lookup
+bounds decompression to 64 intersecting DictZip chunks and 128 KiB of
+raw entry text. One matched entry is normalized in place. Its definition
+pages are laid out as visited. A blocking file read or a single lookup
+cannot be interrupted by a new input.
+
+Multi-batch dictionaries can leave one disposable checkpoint per slot.
+Dismissal closes all handles and can retain one serialized index in memory.
+Reopening checks stamps, metadata, index samples and cache integrity. A
+missing or rejected cache falls back to validation. Sampling does not
+guarantee detection of edits that preserve timestamps, lengths and sampled
+bytes. Sources must be stable during use. Installing a new set requires
+no writing to a dictionary's source files.
 
 The [host parity test](../platforms/desktop/tests/device_parity.rs)
 exercises both adapters at 800 × 480 Mono1 with 24 px type. Its separate
-250,000-entry fixture with an 8 KiB definition used 28,189 additional
+250,000-entry fixture with an 8 KiB definition used 40,021 additional
 peak Rust heap bytes here, below a 48 KiB regression limit. The controller
-occupied 376 inline bytes on this host. The heap measurement excludes the
+occupied 432 inline bytes on this host. The heap measurement excludes the
 open reader, font, 48,000-byte frame, fixture generation, stack, OS buffers
 and hardware resources. Measure ESP32 stack and heap on the board.
 
@@ -1093,10 +1104,11 @@ and board interrupts remain separate host work.
 
 The [dictionary view](../crates/sinopia-core/src/dictionary/view.rs)
 borrows the word and its context from that page. Hosts supply the line
-measurement and visible row count. A draw walks the existing definition
-from its start through one line past the visible rows, at most 8 KiB of
-entry text. It retains a line offset and no line table. Paging incurs no
-file reads. The desktop source list and Paperwhite tabs reuse the selected
+measurement, wrap width and visible row count. Compact and native views
+checkpoint visited page starts as byte offsets, up to 4,096 offsets (16 KiB).
+Drawing and turning normally measure only the current page. If allocation
+fails or the cap is reached, wrapping resumes from the last checkpoint.
+Changing layout resets the checkpoints. Paging incurs no file reads. The desktop source list and Paperwhite tabs reuse the selected
 range when restarting lookup. Paperwhite and X4 Pro share the slot snapshot,
 index lifetime and validated word selection for a highlight draft. Passing
 that draft to the editor keeps the reading clock paused until dismissal.

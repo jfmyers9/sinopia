@@ -1,8 +1,8 @@
 //! ESP32-S3 SPI2, X4 Pro board wiring and UC8179 clock from FreeInk
-//! 564922d. Manual CS/DC, mode 0, MSB first, no MISO or DMA.
+//! 564922d. Manual CS/DC, mode 0, MSB first, no MISO.
 use super::{
     CLOCK, DC, SDA, SELECT,
-    transfer::{FIFO, Port},
+    transfer::{BAND, FIFO, Port},
     write,
 };
 use esp_idf_sys::{self as sys, esp};
@@ -18,24 +18,35 @@ const _: () = assert!(FIFO <= sys::SOC_SPI_MAXIMUM_BUFFER_SIZE as usize);
 #[repr(C)]
 struct Slot {
     transaction: sys::spi_transaction_t,
-    bytes: [u8; FIFO],
+    bytes: [u8; BAND],
 }
+
+const _: () = assert!(std::mem::offset_of!(Slot, bytes).is_multiple_of(4));
 
 pub(super) struct Spi {
     device: sys::spi_device_handle_t,
     slot: *mut Slot,
     pending: bool,
+    dma: bool,
 }
 
 impl Spi {
     pub(super) fn open() -> io::Result<Self> {
+        // Fall back only at initialization, before writing any panel data.
+        // Never retry a failed transmission on the same controller state.
+        let spi = Self::configure(true).or_else(|_| Self::configure(false))?;
+        println!("X4 SPI dma={}", spi.dma);
+        Ok(spi)
+    }
+
+    fn configure(dma: bool) -> io::Result<Self> {
         let mut bus = sys::spi_bus_config_t {
             sclk_io_num: CLOCK,
             data4_io_num: -1,
             data5_io_num: -1,
             data6_io_num: -1,
             data7_io_num: -1,
-            max_transfer_sz: FIFO as i32,
+            max_transfer_sz: if dma { BAND } else { FIFO } as i32,
             ..Default::default()
         };
         bus.__bindgen_anon_1.mosi_io_num = SDA;
@@ -56,18 +67,23 @@ impl Spi {
             esp!(sys::spi_bus_initialize(
                 HOST,
                 &bus,
-                sys::spi_common_dma_t_SPI_DMA_DISABLED
+                if dma {
+                    sys::spi_common_dma_t_SPI_DMA_CH_AUTO
+                } else {
+                    sys::spi_common_dma_t_SPI_DMA_DISABLED
+                }
             ))
             .map_err(io::Error::other)?;
             let mut spi = Self {
                 device: ptr::null_mut(),
                 slot: ptr::null_mut(),
                 pending: false,
+                dma,
             };
             spi.slot = sys::heap_caps_calloc(
                 1,
                 size_of::<Slot>(),
-                sys::MALLOC_CAP_INTERNAL | sys::MALLOC_CAP_8BIT,
+                sys::MALLOC_CAP_INTERNAL | sys::MALLOC_CAP_8BIT | sys::MALLOC_CAP_DMA,
             )
             .cast();
             if spi.slot.is_null() {
@@ -114,6 +130,10 @@ impl Spi {
 }
 
 impl Port for Spi {
+    fn dma(&self) -> bool {
+        self.dma
+    }
+
     fn dc(&mut self, data: bool) -> io::Result<()> {
         write(DC, data)
     }
@@ -122,7 +142,15 @@ impl Port for Spi {
         write(SELECT, high)
     }
 
-    fn send(&mut self, bytes: &[u8]) -> io::Result<()> {
+    fn queued(&self) -> bool {
+        self.pending
+    }
+
+    fn complete(&mut self) -> io::Result<()> {
+        self.finish()
+    }
+
+    fn queue(&mut self, bytes: &[u8]) -> io::Result<()> {
         if self.pending {
             return Err(io::ErrorKind::TimedOut.into());
         }
@@ -141,7 +169,7 @@ impl Port for Spi {
             .map_err(io::Error::other)?;
         }
         self.pending = true;
-        self.finish()
+        Ok(())
     }
 }
 

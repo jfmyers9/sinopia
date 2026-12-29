@@ -31,6 +31,23 @@ impl FileProgressStore {
         }
     }
 
+    /// Stage a single-writer FAT position during a display refresh. Invoke
+    /// the returned commit only after acknowledgement, before any other
+    /// position write. Discarding it leaves an ignored, reusable .new file.
+    pub fn stage_fat_position(
+        &self,
+        book: BookId,
+        position: ReadingPosition,
+    ) -> io::Result<impl FnOnce() -> io::Result<()> + use<>> {
+        if !self.fat {
+            return Err(io::ErrorKind::Unsupported.into());
+        }
+        fs::create_dir_all(&self.directory)?;
+        let path = self.path(book);
+        fat::stage(&path, &record::encode(position), record::decode)?;
+        Ok(move || fat::publish(&path, record::decode))
+    }
+
     fn path(&self, book: BookId) -> PathBuf {
         self.directory.join(format!("{book}.position"))
     }
@@ -63,11 +80,19 @@ pub mod fat {
     }
 
     pub fn save<T>(path: &Path, value: &str, decode: fn(&str) -> Option<T>) -> io::Result<()> {
+        stage(path, value, decode)?;
+        publish(path, decode)
+    }
+
+    pub(super) fn stage<T>(
+        path: &Path,
+        value: &str,
+        decode: fn(&str) -> Option<T>,
+    ) -> io::Result<()> {
         if value.len() > 64 || decode(value).is_none() {
             return Err(io::ErrorKind::InvalidInput.into());
         }
         let staged = path.with_extension("new");
-        let backup = path.with_extension("bak");
         // A host-backed card can have links that FAT cannot represent.
         // Truncating an alias here could destroy the sole committed backup
         // before rotation even begins. ESP-IDF needs no lstat support.
@@ -87,9 +112,12 @@ pub mod fat {
         }
         let mut file = File::create(&staged)?;
         file.write_all(value.as_bytes())?;
-        file.sync_all()?;
-        drop(file);
+        file.sync_all()
+    }
 
+    pub(super) fn publish<T>(path: &Path, decode: fn(&str) -> Option<T>) -> io::Result<()> {
+        let staged = path.with_extension("new");
+        let backup = path.with_extension("bak");
         // Never remove the only valid record. A reset between the two
         // renames leaves the backup readable and the staging file reusable.
         if read_record(path, decode)?.is_some() {

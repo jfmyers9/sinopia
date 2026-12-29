@@ -20,10 +20,23 @@ pub(super) struct Layout {
     pub viewport: crate::window::Viewport,
     bounds: Rect,
     hits: Vec<(Rect, Hit)>,
-    pub page: Option<DefinitionPage>,
+    pager: Option<Pager>,
+}
+
+// Keep the last painted measurements. A second key can arrive before
+// repaint, so resolve its page against the live overlay every time.
+struct Pager {
+    rows: usize,
+    width: usize,
+    fit: Box<dyn Fn(&str) -> usize>,
 }
 
 impl Layout {
+    pub fn current(&self, overlay: &DictionaryOverlay) -> Option<DefinitionPage> {
+        let p = self.pager.as_ref()?;
+        overlay.definition_page(p.rows, p.width, &p.fit, |_, _| {})
+    }
+
     pub fn hit(&self, x: u16, y: u16) -> Option<Hit> {
         let x = (x as f32 / self.scale) as i32;
         let y = (y as f32 / self.scale) as i32;
@@ -98,7 +111,7 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> ReadingView<'_, S, F> {
             viewport,
             bounds: Rect(0, 0, w, h),
             hits: Vec::new(),
-            page: None,
+            pager: None,
         };
         let word = self.overlay.selected(self.screen.reader());
         let chain = self.dictionary.as_ref().filter(|_| word.is_some());
@@ -110,7 +123,7 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> ReadingView<'_, S, F> {
             // Leave the passage clickable and keep the controls off the query.
             let width = (w - 40).min(760);
             let x = (w - width) / 2;
-            let y = if (word.bottom as f32 / scale) as i32 > h - 162 {
+            let y = if (viewport.window_y(word.bottom) as f32 / scale) as i32 > h - 162 {
                 20
             } else {
                 h - 154
@@ -272,16 +285,18 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> ReadingView<'_, S, F> {
             let step = size + 9;
             let rows = ((h - 96 - top) / step).max(1) as usize;
             let fit = c.line_fitter(body_width, size, Face::Serif);
-            layout.page = self.overlay.definition_page(rows, fit, |n, text| {
-                c.text(
-                    Rect(start, top + n as i32 * step, body_width, step),
-                    text,
-                    size,
-                    Face::Serif,
-                    ink,
-                    false,
-                );
-            });
+            let page = self
+                .overlay
+                .definition_page(rows, body_width as usize, &fit, |n, text| {
+                    c.text(
+                        Rect(start, top + n as i32 * step, body_width, step),
+                        text,
+                        size,
+                        Face::Serif,
+                        ink,
+                        false,
+                    );
+                });
             c.rect(Rect(start, h - 81, body_width, 1), 0, c.line);
             if self.overlay.can_change_word() {
                 layout.button(
@@ -292,7 +307,12 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> ReadingView<'_, S, F> {
                     Hit::Key(Command::Select),
                 );
             }
-            if let Some(page) = layout.page
+            layout.pager = Some(Pager {
+                rows,
+                width: body_width as usize,
+                fit: Box::new(fit),
+            });
+            if let Some(page) = page
                 && (page.more || page.number() > 1)
             {
                 if page.number() > 1 {

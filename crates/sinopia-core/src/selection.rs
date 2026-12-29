@@ -162,9 +162,15 @@ pub(crate) fn visible(
     reader: &TextReader<'_>,
     highlights: &[(ReadingPosition, u64)],
 ) -> Vec<Range<usize>> {
+    visible_at(reader.position(), reader.page_text(), highlights)
+}
+
+pub(crate) fn visible_at(
+    pos: ReadingPosition,
+    text: &str,
+    highlights: &[(ReadingPosition, u64)],
+) -> Vec<Range<usize>> {
     let mut out = Vec::new();
-    let pos = reader.position();
-    let text = reader.page_text();
     for &(start, end) in highlights {
         if start.chapter != pos.chapter {
             continue;

@@ -141,6 +141,7 @@ impl Screen {
 // sampling preserves the panel's gray values, including on Retina displays.
 #[derive(Clone, Copy)]
 pub struct Viewport {
+    frame_h: usize,
     left: usize,
     top: usize,
     w: usize,
@@ -168,6 +169,10 @@ struct Presented {
 }
 
 impl Viewport {
+    pub fn window_y(self, y: usize) -> usize {
+        self.top + (y * self.h).div_ceil(self.frame_h)
+    }
+
     pub fn page_point(self, frame: &Frame, x: u16, y: u16) -> Option<(u16, u16)> {
         self.point(frame, PhysicalPosition::new(x.into(), y.into()))
     }
@@ -195,6 +200,7 @@ fn blit(frame: &Frame, output: &mut [u32], width: usize, height: usize) -> Viewp
             *dst = u32::from(gray) * 0x010101;
         }
         return Viewport {
+            frame_h: fh,
             left: 0,
             top: 0,
             w: width,
@@ -212,7 +218,13 @@ fn blit(frame: &Frame, output: &mut [u32], width: usize, height: usize) -> Viewp
             *pixel = u32::from(frame.gray_at(x * fw / w, source_y)) * 0x010101;
         }
     }
-    Viewport { left, top, w, h }
+    Viewport {
+        left,
+        top,
+        w,
+        h,
+        frame_h: fh,
+    }
 }
 
 #[derive(PartialEq)]
@@ -427,6 +439,7 @@ pub(crate) fn window_click(
     );
     #[cfg(not(target_os = "macos"))]
     let page = Viewport {
+        frame_h: frame.height(),
         left: (width - frame.width()) / 2,
         top: 0,
         w: frame.width(),
@@ -712,6 +725,7 @@ pub trait WindowView {
     #[cfg(test)]
     fn paint_shelf(&self, pixels: &mut [u32], width: usize, paper: u32, ink: u32) {
         let page = Viewport {
+            frame_h: pixels.len() / width,
             left: 0,
             top: 0,
             w: width,
@@ -2002,6 +2016,7 @@ mod tests {
     fn word_drag_consumes_the_release_but_leaves_touch_swipes_alone() {
         let frame = Frame::new(480, 800, 384_000).unwrap();
         let port = Some(Viewport {
+            frame_h: 800,
             left: 0,
             top: 0,
             w: 480,

@@ -57,6 +57,7 @@ enum Visit {
     Sleep(usize),
     Damaged,
     Complete,
+    Warm,
 }
 
 #[test]
@@ -82,11 +83,12 @@ fn repeated_large_lookup_cancels_sleeps_and_recovers_at_the_same_passage() {
     let last = WORDS.div_ceil(64) - 1;
     for visit in [
         Cancel(0),
-        Complete,
         Sleep(1),
         Cancel(last),
-        Damaged,
         Sleep(last),
+        Complete,
+        Warm,
+        Damaged,
         Complete,
     ] {
         let saved = fs::read(&progress).unwrap();
@@ -107,11 +109,12 @@ fn repeated_large_lookup_cancels_sleeps_and_recovers_at_the_same_passage() {
         let pending = match visit {
             Cancel(n) | Sleep(n) => n,
             Damaged | Complete => last,
+            Warm => 0,
         };
         for _ in 0..pending {
             send(&mut reader, &mut panel, Event::Poll, 0);
         }
-        assert!(reader.loading());
+        assert_eq!(reader.loading(), visit != Warm);
         assert_eq!(reader.app().frame().pixels().as_ptr(), pixels);
         assert_eq!(reader.app().session().tools().totals(), hidden);
         match visit {
@@ -125,8 +128,10 @@ fn repeated_large_lookup_cancels_sleeps_and_recovers_at_the_same_passage() {
                 reader = boot(&card.0, &mut panel);
             }
             Cancel(_) => send(&mut reader, &mut panel, SECOND_ROW, 1),
-            Damaged | Complete => {
-                send(&mut reader, &mut panel, Event::Poll, 1);
+            Damaged | Complete | Warm => {
+                if visit != Warm {
+                    send(&mut reader, &mut panel, Event::Poll, 1);
+                }
                 assert!(!reader.loading());
                 let text = reader.app().session().reader();
                 let mut expected = DictionaryOverlay::default();

@@ -16,7 +16,7 @@ use crate::{
     touch::{Direction, Gesture},
 };
 use ab_glyph::{Font, FontRef, PxScaleFont, ScaleFont};
-use alloc::{borrow::Cow, string::String};
+use alloc::{borrow::Cow, string::String, vec::Vec};
 use core::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -27,12 +27,97 @@ enum Kind {
     Setup,
 }
 
+/// Lazily checkpoint the start of each visited definition page. Forward
+/// paging measures just the current page, even for a 100 KiB definition.
+/// On exceptionally narrow screens cap the checkpoint vector at 16 KiB
+/// and resume from its last offset. A failed reservation uses the same path.
+#[derive(Default)]
+struct Pages {
+    first_line: usize,
+    starts: Vec<u32>,
+    // Native hosts and the compact panel use different line measurements.
+    native: Option<(usize, usize)>,
+}
+impl Pages {
+    fn reset(&mut self) {
+        self.first_line = 0;
+        self.starts.clear();
+        self.native = None;
+    }
+
+    fn current<'b>(&self, panel: &Panel<'_>, body: &'b str) -> &'b str {
+        if self.native.is_some() {
+            return body;
+        }
+        &body[self.offset(panel.rows, body, |text| {
+            line_len(&panel.font, text, panel.text_width as f32)
+        })..]
+    }
+
+    fn offset(&self, rows: usize, body: &str, mut len: impl FnMut(&str) -> usize) -> usize {
+        let pages = self.starts.len().min(self.first_line / rows);
+        let mut at = if pages == 0 {
+            0
+        } else {
+            self.starts[pages - 1] as usize
+        };
+        for _ in pages * rows..self.first_line {
+            if at == body.len() {
+                break;
+            }
+            at += len(&body[at..]);
+        }
+        at
+    }
+
+    fn advance(&mut self, rows: usize, next: usize) {
+        if self.starts.len() < 4096
+            && self.starts.len() == self.first_line / rows
+            && let Ok(at) = u32::try_from(next)
+            && self.starts.try_reserve(1).is_ok()
+        {
+            self.starts.push(at);
+        }
+        self.first_line += rows;
+    }
+
+    fn turn(&mut self, command: Command, panel: &Panel<'_>, body: &str) -> bool {
+        if self.native.is_some() {
+            self.reset();
+        }
+        match command {
+            Command::Left | Command::Up if self.first_line > 0 => {
+                self.first_line = self.first_line.saturating_sub(panel.rows)
+            }
+            Command::Right | Command::Down => {
+                if self.first_line / panel.rows < self.starts.len() {
+                    self.first_line += panel.rows;
+                } else {
+                    let mut rest = self.current(panel, body);
+                    for _ in 0..panel.rows {
+                        if rest.is_empty() {
+                            return false;
+                        }
+                        rest = &rest[line_len(&panel.font, rest, panel.text_width as f32)..];
+                    }
+                    if rest.is_empty() {
+                        return false;
+                    }
+                    self.advance(panel.rows, body.len() - rest.len());
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+}
+
 enum State {
     Select(Range<usize>),
     Definition {
         word: Option<Range<usize>>,
         body: Cow<'static, str>,
-        first_line: usize,
+        pages: Pages,
         kind: Kind,
         expanded: bool,
     },
@@ -192,6 +277,15 @@ impl DictionaryOverlay {
         Change::Opened
     }
 
+    /// Retarget an exposed word without interpreting compact panel controls.
+    pub fn select_word_at(&mut self, reader: &TextReader<'_>, x: u16, y: u16) -> Option<Command> {
+        let State::Select(word) = self.state.as_mut()? else {
+            return None;
+        };
+        *word = Self::word_at(reader, x, y)?;
+        Some(Command::Select)
+    }
+
     fn word_at(reader: &TextReader<'_>, x: u16, y: u16) -> Option<Range<usize>> {
         Self::word_containing(reader, reader.page_byte_at(x, y)?)
     }
@@ -238,17 +332,15 @@ impl DictionaryOverlay {
                     *state = State::Definition {
                         word: None,
                         body: "There are no words on this page.".into(),
-                        first_line: 0,
+                        pages: Pages::default(),
                         kind: Kind::Miss,
                         expanded: false,
                     };
                 }
             }
-            State::Definition {
-                word, first_line, ..
-            } => {
+            State::Definition { word, pages, .. } => {
                 *word = word.as_ref().and_then(remap);
-                *first_line = 0;
+                pages.reset();
             }
         }
     }
@@ -261,7 +353,7 @@ impl DictionaryOverlay {
         self.state = Some(State::Definition {
             word: None,
             body: body.into(),
-            first_line: 0,
+            pages: Pages::default(),
             kind: Kind::Setup,
             expanded: false,
         });
@@ -277,7 +369,7 @@ impl DictionaryOverlay {
         self.state = Some(State::Definition {
             word: Some(word.clone()),
             body: body.into(),
-            first_line: 0,
+            pages: Pages::default(),
             kind: Kind::Setup,
             expanded: core::mem::take(&mut self.switching),
         });
@@ -296,7 +388,7 @@ impl DictionaryOverlay {
             None => State::Definition {
                 word: None,
                 body: "There are no words on this page.".into(),
-                first_line: 0,
+                pages: Pages::default(),
                 kind: Kind::Miss,
                 expanded: false,
             },
@@ -357,7 +449,7 @@ impl DictionaryOverlay {
         self.state = Some(State::Definition {
             word: Some(word.clone()),
             body,
-            first_line: 0,
+            pages: Pages::default(),
             kind,
             expanded: core::mem::take(&mut self.switching) && kind == Kind::Entry,
         });
@@ -503,7 +595,7 @@ impl DictionaryOverlay {
             },
             State::Definition {
                 body,
-                first_line,
+                pages,
                 word,
                 kind,
                 expanded,
@@ -518,18 +610,21 @@ impl DictionaryOverlay {
                         return Some(Change::None);
                     }
                     if command == Command::Menu
-                        || (*first_line == 0 && matches!(command, Command::Left | Command::Up))
+                        || (pages.first_line == 0 && matches!(command, Command::Left | Command::Up))
                     {
                         *expanded = false;
-                        *first_line = 0;
+                        pages.reset();
                         return Some(Change::Redraw);
                     }
                 }
                 let Ok(panel) = Panel::new(frame, ui_font, reader.font_size()) else {
                     return Some(Change::None);
                 };
-                DefinitionPage::visit(*first_line, panel.rows, panel.lines(body), |_, _| {})
-                    .turn(first_line, command)
+                if pages.turn(command, &panel, body) {
+                    Change::Redraw
+                } else {
+                    Change::None
+                }
             }
         };
         Some(change)
@@ -581,10 +676,7 @@ impl DictionaryOverlay {
                 }
             }
             State::Definition {
-                body,
-                first_line,
-                kind,
-                ..
+                body, pages, kind, ..
             } => {
                 let word = selection.and_then(|range| reader.page_text().get(range.clone()));
                 if summary && let (Some(range), Some(text)) = (selection, word) {
@@ -599,13 +691,14 @@ impl DictionaryOverlay {
                     return Ok(true);
                 }
                 let panel = Panel::new(frame, ui_font, reader.font_size())?;
+                let body = pages.current(&panel, body);
                 if portrait {
                     portrait::definition(
                         frame,
                         panel,
                         word,
                         body,
-                        *first_line,
+                        pages.first_line,
                         portrait::Actions {
                             setup: *kind == Kind::Setup,
                             highlight: self.highlights && *kind == Kind::Entry,
@@ -613,7 +706,7 @@ impl DictionaryOverlay {
                         },
                     );
                 } else {
-                    panel.draw(frame, word, body, *first_line);
+                    panel.draw(frame, word, body, pages.first_line);
                 }
             }
         }
@@ -693,7 +786,7 @@ impl<'a> Panel<'a> {
             );
         };
         let below = {
-            let mut lines = self.lines(body).skip(first_line);
+            let mut lines = self.lines(body);
             for (row, line) in lines.by_ref().take(self.rows).enumerate() {
                 draw(&self.font, line, 3 * inset + row * self.step, 2 * inset);
             }
@@ -764,6 +857,40 @@ mod tests {
     use crate::{Input, PixelFormat, Publication, TextStyle, View};
 
     const FONT: &[u8] = include_bytes!("../tests/fixtures/LiberationSerif-Regular.ttf");
+
+    #[test]
+    fn large_entry_pages_preserve_every_line_in_both_directions() {
+        let body = "Café and sea. High tide, low tide.\n".repeat(2600);
+        for (width, height) in [(480, 800), (800, 480)] {
+            let frame = Frame::with_format(width, height, PixelFormat::Mono1, 48000).unwrap();
+            let panel = Panel::new(&frame, FONT, 28).unwrap();
+            let mut pages = Pages::default();
+            let lines: Vec<_> = panel.lines(&body).collect();
+            let check = |pages: &Pages| {
+                let start = pages.first_line;
+                let actual = panel.lines(pages.current(&panel, &body)).take(panel.rows);
+                assert!(
+                    actual.eq(lines[start..(start + panel.rows).min(lines.len())]
+                        .iter()
+                        .copied())
+                );
+            };
+            loop {
+                check(&pages);
+                if !pages.turn(Command::Down, &panel, &body) {
+                    break;
+                }
+            }
+            assert!(pages.first_line > 1000 && pages.first_line + panel.rows >= lines.len());
+            while pages.turn(Command::Up, &panel, &body) {
+                check(&pages);
+            }
+            assert_eq!(pages.first_line, 0);
+            assert_eq!(pages.starts.len(), lines.len().div_ceil(panel.rows) - 1);
+            pages.reset();
+            assert!(pages.starts.is_empty());
+        }
+    }
 
     #[test]
     fn held_word_uses_visible_heading_geometry_and_chapter_bytes() {

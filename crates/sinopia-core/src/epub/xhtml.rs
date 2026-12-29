@@ -74,10 +74,10 @@ pub(crate) fn flags_at(spans: &[StyleSpan], at: usize) -> StyleFlags {
         .map_or(StyleFlags::NONE, |s| s.flags)
 }
 
-pub(crate) fn slice_spans(spans: &[StyleSpan], range: Range<usize>) -> Vec<StyleSpan> {
+pub(crate) fn slice_spans(spans: &[StyleSpan], range: Range<usize>) -> Result<Vec<StyleSpan>> {
     let mut out = Vec::new();
     if range.is_empty() {
-        return out;
+        return Ok(out);
     }
     let mut i = spans.partition_point(|s| s.range.end <= range.start);
     while let Some(span) = spans.get(i) {
@@ -87,6 +87,7 @@ pub(crate) fn slice_spans(spans: &[StyleSpan], range: Range<usize>) -> Vec<Style
         let start = span.range.start.max(range.start) - range.start;
         let end = span.range.end.min(range.end) - range.start;
         if start < end {
+            out.try_reserve(1).map_err(|_| EpubError::Limit)?;
             out.push(StyleSpan {
                 range: start..end,
                 flags: span.flags,
@@ -94,7 +95,7 @@ pub(crate) fn slice_spans(spans: &[StyleSpan], range: Range<usize>) -> Vec<Style
         }
         i += 1;
     }
-    out
+    Ok(out)
 }
 
 #[derive(Default)]

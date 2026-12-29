@@ -364,17 +364,20 @@ pub(super) fn definition(
         source,
     } = actions;
     frame.clear();
-    let below = super::DefinitionPage::visit(first, panel.rows, panel.lines(body), |row, line| {
-        draw_line(
-            frame,
-            &panel.font,
-            BODY.x,
-            (BODY.y + row * panel.step) as f32 + panel.font.ascent(),
-            line,
-            Some(BODY.x + BODY.width),
-        );
-    })
-    .more;
+    let below = {
+        let mut lines = panel.lines(body);
+        for (row, line) in lines.by_ref().take(panel.rows).enumerate() {
+            draw_line(
+                frame,
+                &panel.font,
+                BODY.x,
+                (BODY.y + row * panel.step) as f32 + panel.font.ascent(),
+                line,
+                Some(BODY.x + BODY.width),
+            );
+        }
+        lines.next().is_some()
+    };
     let above = first != 0;
     // Reuse one parsed font for every label on the constrained reader.
     let small = panel.font.with_scale(23.0);
@@ -540,7 +543,7 @@ mod tests {
                 assert_eq!(frame.gray_at(12, 372) == 0, page > 0);
                 assert_eq!(frame.gray_at(420, 372) == 0, page < 2);
                 assert!(
-                    matches!(overlay.state, Some(State::Definition {first_line, ..}) if first_line == page * rows)
+                    matches!(&overlay.state, Some(State::Definition {pages, ..}) if pages.first_line == page * rows)
                 );
                 if page == 0 {
                     assert!(frame.pixels() == first.get_or_insert_with(|| frame.pixels().to_vec()));

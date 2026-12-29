@@ -16,6 +16,24 @@ mod tests;
 
 type Levels = (bool, bool, bool);
 
+// Always poll controls at their usual cadence. While building a new word
+// index, run the next 64-record step without sleeping for a button interval
+// every time. Still yield to the RTOS at least once per 32 batches.
+#[derive(Default)]
+pub(super) struct IndexPacer(u8);
+
+impl IndexPacer {
+    pub(super) fn should_sleep(&mut self, validating: bool) -> bool {
+        if !validating || self.0 == 31 {
+            self.0 = 0;
+            true
+        } else {
+            self.0 += 1;
+            false
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct HomeTap(Option<Instant>);
 
@@ -156,6 +174,11 @@ impl Poller {
 
     pub(super) fn set_sleep(&self, minutes: u8) {
         self.state.lock().unwrap().timer.set_interval(minutes);
+    }
+
+    #[cfg(not(test))]
+    pub(super) fn held(&self) -> bool {
+        self.state.lock().unwrap().held
     }
 
     pub(super) fn activity(&self) {

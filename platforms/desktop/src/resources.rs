@@ -19,7 +19,29 @@ use std::{
 const DIR: &str = "resources-v1";
 const MAX_DIRECTORY_ENTRIES: usize = 128;
 const FONT_BYTES: u64 = 32 << 20;
-const DICTIONARY: [(&str, u64); 3] = [("ifo", 8192), ("idx", 8 << 20), ("dict", 128 << 20)];
+// Capture the exact component list for inventory, staging and retirement.
+// Retirement runs after the old directory has been renamed out of view.
+fn components(path: &Path) -> io::Result<Vec<(&'static str, u64)>> {
+    let present = |ext: &str| match path.with_extension(ext).symlink_metadata() {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    };
+    let data = match (present("dict")?, present("dict.dz")?) {
+        (true, true) => {
+            return Err(Error::other(
+                "Choose either .dict or .dict.dz for this dictionary.",
+            ));
+        }
+        (false, true) => "dict.dz",
+        _ => "dict",
+    };
+    let mut parts = vec![("ifo", 8192), ("idx", 8 << 20), (data, 128 << 20)];
+    if present("syn")? {
+        parts.push(("syn", 8 << 20));
+    }
+    Ok(parts)
+}
 static REVISION: AtomicU64 = AtomicU64::new(0);
 
 pub fn revision() -> u64 {
@@ -82,6 +104,7 @@ struct Item {
     path: PathBuf,
     enabled: bool,
     bytes: u64,
+    siblings: Vec<PathBuf>,
 }
 
 fn valid(name: &str) -> bool {
@@ -104,6 +127,7 @@ fn regular_size(path: &Path, limit: u64) -> io::Result<u64> {
 }
 
 fn inspect(kind: Kind, dir: &Path, name: &str, enabled: bool) -> io::Result<Item> {
+    let mut siblings = Vec::new();
     let (path, bytes) = match kind {
         Kind::Font => {
             let mut path = dir.join(format!("{name}.ttf"));
@@ -116,8 +140,12 @@ fn inspect(kind: Kind, dir: &Path, name: &str, enabled: bool) -> io::Result<Item
         Kind::Dictionary => {
             let path = dir.join(format!("{name}.ifo"));
             let mut bytes = 0;
-            for (ext, limit) in DICTIONARY {
-                bytes += regular_size(&path.with_extension(ext), limit)?;
+            for (ext, limit) in components(&path)? {
+                let part = path.with_extension(ext);
+                bytes += regular_size(&part, limit)?;
+                if ext != "ifo" {
+                    siblings.push(part);
+                }
             }
             (path, bytes)
         }
@@ -127,6 +155,7 @@ fn inspect(kind: Kind, dir: &Path, name: &str, enabled: bool) -> io::Result<Item
         path,
         enabled,
         bytes,
+        siblings,
     })
 }
 
@@ -298,7 +327,7 @@ fn stage(
     match kind {
         Kind::Font => validate::copy(source, &target, FONT_BYTES)?,
         Kind::Dictionary => {
-            for (ext, limit) in DICTIONARY {
+            for (ext, limit) in components(source)? {
                 let src = if ext == "ifo" {
                     source.to_owned()
                 } else {

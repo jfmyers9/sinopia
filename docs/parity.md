@@ -1,10 +1,189 @@
 # Feature parity by platform
 
+## X4 Pro page turn performance
+
+### Overlapping display work on the X4 Pro
+
+The [display driver](../platforms/esp32/README.md#page-turn-performance)
+encodes rows during DMA and stages the position while the panel is busy.
+The daily build retains the factory waveform, the old-image copy and the
+existing full-refresh cadence.
+
+A headless X4 Pro replay against `47639792` matched all 105 frames
+and the saved position across 50 forward turns, 50 backward turns,
+sleep and wake. A rejected presentation left the committed position
+and statistics unchanged. Both the default and experimental waveform
+drivers passed a 100-turn simulated controller trace. Physical latency,
+contrast and ghosting still require a device comparison. The measurements
+below predate this change.
+
+### Idle prerendering on the X4 Pro simulator
+
+The firmware and daily simulator prepare one page ahead within a chapter.
+The [release comparison](../platforms/esp32/README.md#page-turn-performance)
+used 264 forward turns per column on the same Mac. Each of 11 trials
+turned 12 pages in each of two generated chapters (15 and 81 pages).
+Both chapter counts were complete before timing. The baseline used
+`61473af4` with the same timing probe. The updated build alternated
+immediate and prepared runs to isolate the effect of the cache.
+
+| Host latency | Baseline | Immediate Next | Prepared Next |
+| --- | ---: | ---: | ---: |
+| Median input to display call | 553.5 µs | 559 µs | 62 µs |
+| 95th percentile to display call | 763 µs | 777 µs | 89 µs |
+| Median step including host save | 10.950 ms | 11.001 ms | 10.459 ms |
+
+All 264 prepared turns matched the baseline frame checksums. Immediate
+and prepared turns also matched positions and turn counts. Preparation
+took a median eight ticks and 480.5 µs of work outside the input path.
+Peak additional Rust heap during preparation was 109,238 bytes, including
+the spare frame and any decoder allocations. This excludes stack, driver
+memory and allocator overhead.
+
+The prepared path cut median time to the display call by 88.8% and
+median host step time by 4.5%. The test lets the preview finish before
+every prepared Next. It does not measure real reading hit rates, physical
+SD saves, e-ink timing or battery life. The physical trial below predates
+prerendering.
+
+### Idle prerendering on the physical X4 Pro
+
+The owner repeated the six Next, six Previous sequence twice on
+`bafd0239`. All 24 turns matched the passages and type size from
+`63311190`. Both runs returned to the starting page. The owner
+reported faster, clear turns. The second run left at least 3.4 seconds
+of idle time before each Next. Times exclude pauses between presses.
+
+| Forward turn | Matched pairs | Previous | Spaced Next | Reduction |
+| --- | ---: | ---: | ---: | ---: |
+| Median time before display, partial refresh | 5 | 146 ms | 19 ms | 87.0% |
+| Median complete step, partial refresh | 5 | 1,149 ms | 1,016 ms | 11.6% |
+| Sixth turn, full refresh | 1 | 2,129 ms | 2,010 ms | 5.6% |
+| Sum of six forward steps | 6 | 7,868 ms | 7,106 ms | 9.7% |
+
+All six spaced forward turns reached display in 18–20 ms. In the first
+run, the first Next took 19 ms to reach display. The next five followed
+about 40 ms of idle time each and took 142–175 ms, consistent with the
+500 ms start delay. The serial log measures latency without a cache hit
+flag. Previous still took a median 146 ms before display on partial turns.
+The display itself took a median 862 ms on the spaced partial Next turns.
+
+No resets or skipped turns appeared in the trace. The minimum unused
+reader stack was 5,276 bytes. Free PSRAM was identical at all 24 post-turn
+samples. These samples exclude the idle allocation peak and the short
+USB-powered test does not establish battery cost.
+
+### Glyph and transfer optimizations
+
+Compared with `52a879c6` using the [release benchmarks](../platforms/esp32/README.md#page-turn-performance)
+on the same Mac. Times below are medians of host samples.
+
+| Work | Samples per build | Previous | Optimized |
+| --- | ---: | ---: | ---: |
+| Simulated reader step with host save | 264 | 12.006 ms | 10.921 ms |
+| Text paint alone | 48 | 1.530 ms | 0.382 ms |
+| Allocations during text paint | 48 | 3,378 | 293 |
+| Encode two QY planes without SPI | 48 | 0.191 ms | 0.087 ms |
+
+All 48 text and displayed frame checksum pairs matched. The fixture
+repeats paragraphs. Host timings vary with filesystem latency. The longest
+step in each run took 14.87 and 14.99 ms respectively. The temporary
+monochrome glyph cache increased median paint peak by 8,960 bytes.
+The overall peak during the long chapter test stayed at 1,171,554 Rust
+heap bytes. These counts exclude stack, allocator overhead and drivers.
+
+### Matched X4 Pro trial
+
+On the same physical reader, six Next presses followed by six Previous
+presses reached the same 12 passages at the same type size on both builds.
+The updated app reopened the starting passage, reported DMA enabled and
+finished every turn sooner. The owner reported clear pages and no missed
+turns. Full refreshes occurred on turns six and twelve in both runs.
+
+| Measured time | Pairs | `52a879c6` | `63311190` | Reduction |
+| --- | ---: | ---: | ---: | ---: |
+| Median partial turn | 10 | 1,675 ms | 1,144.5 ms | 31.7% |
+| Median full turn | 2 | 2,733 ms | 2,136.5 ms | 21.8% |
+| Total of all 12 steps | 12 | 22.271 s | 15.753 s | 29.3% |
+
+During partial turns, median time before display fell from 489.5 to
+146 ms. Median transfer time fell from 265 to 89 ms and the panel cycle
+remained near 770 ms. Post-display work stayed near 139 ms. Step timings
+exclude debounce and pauses between presses. USB interrupted the first
+baseline attempt, which was discarded. The repeat captured all 12 steps
+despite a reconnect. The first updated step had 856 ms of display time,
+consistent with a partial refresh, but lacked its separate transfer and
+panel record. Those two medians use the other nine matched partial turns.
+
+Both builds reported at least 5,516 bytes of unused reader stack in these
+samples. This short, USB-powered trial cannot establish battery life,
+long-session memory stability or ghosting across other books.
+
+**Earlier baseline.** In the [eight-turn trial](x4-trial.md#corrected-build--2e0e29f),
+the seven partial turns took a median 1,517 ms. The median turn by total
+duration included 372 ms before display, 265 ms of transfer, 773 ms of
+panel time and 106 ms after display, with millisecond rounding. That
+firmware predates the current typography and chapter footer.
+
+**Transfer costs.** The new SPI path sends 150 pixel transactions
+per partial refresh instead of 2,400 when DMA is available. The payload
+stays at 120,000 bytes. The encoder uses 800 bytes of stack scratch
+instead of 100. The driver reserves an 800-byte internal transfer buffer
+instead of 64, plus IDF resources.
+
+## Round 45 · Dictionaries
+
+The [round 45 plan](roadmap.md#round-45--full-featured-high-performance-dictionaries)
+started at `f8c9574a`. The shared reader now opens original GCIDE files
+with DictZip, HTML and synonyms. No conversion or definition shortening
+was required. HTML becomes inert reader text with paragraph and line
+breaks. Styling, embedded media and scripts are not reproduced.
+
+| Host | Evidence | Boundary |
+| --- | --- | --- |
+| Shared Rust | All 108,121 GCIDE headword rows and 11,466 synonym rows resolved after restoring 14,988 bytes of checkpoints. Long entries page forward and back at both 480 × 800 and 800 × 480. | [File limits](dictionaries.md#files-and-limits) include 128 KiB per raw definition. |
+| Desktop | Installed, validated, reopened and removed the original set. The 99,513-byte HTML entry decoded in 146,881 additional Rust heap bytes. Verified occupied-slot protection on a temporary card. | Host files. The entry measurement excludes the open dictionary. |
+| Web | Original files in WASM and offline Chromium. The shared installer fixture matched the browser for a long HTML definition and its synonym. Wide and narrow import, cancel and replacement tests passed. | Up to four tab-local sets, 64 MiB combined. |
+| Kindle | PW5 and PW6 filesystem simulations found the named GCIDE folder. Alias and headword screens matched the plain-text references and kept the passage. | Host simulation only. |
+| Waveshare | Host tests covered slot selection, cancellation, Unicode lookup and return to the selected word. Shared adapter tests covered cache recovery. | No physical card or panel timing. |
+| X4 Pro | Full firmware built. The 480 × 800 daily reader displayed the expected compressed entry, restored its frame on dismissal and preserved the anchor and turn count. | Temporary host card, standard font and simulated display. |
+
+### X4 Pro dictionary measurements
+
+Five release [benchmark runs](dictionaries.md#benchmark-the-original-gcide-package)
+used GCIDE and the word **Green**. Timings start at **Define** and include
+host file I/O, layout, drawing and a frame checksum.
+
+| Scenario | Samples | Median | Index validation polls per lookup |
+| --- | ---: | ---: | ---: |
+| First validation | 5 | 33.82 ms | 1,869 |
+| Repeat lookup after dismissal | 60 | 13.02 ms | 0 |
+| Reopened reader with saved checkpoints | 30 | 14.20 ms | 0 |
+| Page turn without a dictionary | 120 | 11.73 ms | — |
+| Page turn with GCIDE installed | 120 | 11.93 ms | — |
+
+Peak additional Rust heap from selection through the result was 79,606
+bytes. Median turns differed by 0.20 ms. This small difference does not
+establish a device regression or guarantee unchanged performance. The
+measurements exclude existing reader state, allocator overhead, stack,
+driver buffers, firmware scheduling waits, physical SD and e-ink refresh.
+The [device trial](roadmap.md#round-45--full-featured-high-performance-dictionaries)
+still needs to establish those costs. A saved index can be rebuilt after
+a change. File stamp and sample checks may miss an in-place edit with
+the same size, timestamps and sampled bytes.
+
+**X4 Pro installed · `f8c9574a`.** The reader booted with the saved passage,
+touch and frontlight. USB Drive mounted in Finder. The Mac verified the
+converted plain-text GCIDE files and read back three definitions. Native
+DictZip, on-reader lookup, SD latency and device heap still need a trial.
+
+## Earlier trials
+
 **Round 44 · [Footnotes and internal navigation](#round-44--footnotes-and-internal-navigation).**
 Desktop, Web and all three simulated device families passed offline
 preview and return checks. Physical validation remains open.
 
-**X4 Pro installed · `7b23116`.** Round 43 booted, reopened the saved
+**X4 Pro baseline · `7b23116`.** Round 43 booted, reopened the saved
 passage and passed the unplugged baseline. The owner enabled recording.
 The [week of reading](x4-batch.md) is underway. USB diagnostics export,
 touch after transfer and overnight drain still need physical evidence.
@@ -106,7 +285,7 @@ On the physical daily build and `x4-daily` simulator, tap the center for
 the reading menu and choose **Text & layout** for typography. The connected
 `x4-pro` simulator opens typography directly and includes an on-screen
 keyboard for BookOrbit and search. Hold a word for half a second and
-release to look it up with an installed dictionary.
+release and tap **Define** on the X4 Pro to use an installed dictionary.
 
 ## Round 44 · Footnotes and internal navigation
 
@@ -911,7 +1090,9 @@ results see [X4 Pro evidence](#x4-pro-evidence).
 | Return after a link jump | Back and forward | `[` and `]` | Return to passage | Return to passage | Jump back · simulator |
 | Local bookmarks and text highlights | — | B, M and H · Tab filters, wide windows preview notes and colors | Saved or swipe up · six touch rows, filters and word adjustment | — | Center → Bookmarks · four rows, filter counts, swipe or page buttons |
 | Footer chapter shortcuts and configurable page tap zones | — | — | — | — | Tap footer or open Settings → Device & USB → Tap zones |
-| [Dictionaries](dictionaries.md) · switch sources and repeat lookup | 4 per tab | 8 configured | 4 slots | 4 slots | 4 slots |
+| [Dictionaries](dictionaries.md) · switch sources and repeat lookup | 4 per tab | 8 configured | 4 named or numbered | 4 named or numbered | 4 named or numbered |
+| [DictZip, HTML text, synonyms and long definitions](#round-45--dictionaries) | Yes | Yes | Shared device adapter | Shared device adapter | Full firmware, host tested |
+| Reuse dictionary index | In tab | Warm preferred set per book | Memory and state folder | Memory and state folder | Memory and SD |
 
 ## What the checks establish
 

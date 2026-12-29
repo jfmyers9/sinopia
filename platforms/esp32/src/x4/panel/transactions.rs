@@ -177,3 +177,28 @@ fn busy_timeout_preserves_sleep_and_only_a_successful_retry_wakes_the_reader() {
     let bus = driver.transport();
     assert_eq!((bus.attempts, bus.shown, bus.aborted), (4, 2, 2));
 }
+
+#[test]
+fn work_only_runs_once_after_busy_and_never_counts_as_an_acknowledgement() {
+    let frame = Frame::with_format(480, 800, PixelFormat::Mono1, 48_000).unwrap();
+    for (busy_for, fail, expected, ok) in [
+        (0, None, 0, true),
+        (4, None, 1, true),
+        (4, Some(Call::Refresh), 0, false),
+        (4, Some(Call::Busy), 0, false),
+        (4, Some(Call::Acknowledge), 1, false),
+        (MAX_BUSY_POLLS, None, 1, false),
+    ] {
+        let mut driver = Driver::new(Bus {
+            busy_for,
+            fail,
+            ..Default::default()
+        });
+        let mut staged = 0;
+        let result = driver.present_with_work(&frame, &mut || staged += 1);
+        assert_eq!(result.is_ok(), ok);
+        assert_eq!(staged, expected);
+        assert_eq!(driver.transport().shown, usize::from(ok));
+        assert_eq!(driver.transport().aborted, usize::from(!ok));
+    }
+}

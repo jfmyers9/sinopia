@@ -324,3 +324,58 @@ fn balancing_moves_whole_words_only_and_survives_turns_and_alignment_changes() {
     r.set_justified(false);
     assert!(r.visible_lines().1.iter().map(|l| l.end).eq(original));
 }
+
+#[test]
+fn monochrome_ink_reuse_matches_uncached_pages_across_sizes_styles_and_selections() {
+    let make = || Frame::with_format(480, 800, PixelFormat::Mono1, 48_000).unwrap();
+    let mut actual = make();
+    let mut reference = make();
+    let body = "<h1>Élan</h1><p>Élan away, away. A<sup>A</sup>A<sub>A</sub>A. \
+        <strong>Again</strong> <em>Again</em> Again. Words fit on the line and wrap.</p>"
+        .repeat(3);
+    for size in [12, 23, 32, 47, 64] {
+        let style = TextStyle::new(size);
+        for mut reader in [
+            TextReader::new(
+                "jAÉ\tAaaA Élan away, away. ".repeat(16),
+                FONT,
+                &actual,
+                style,
+            )
+            .unwrap(),
+            TextReader::from_epub_with_fonts(
+                epub_with_body(&body),
+                FontFamily::regular(FONT).with_synthetic_styles(),
+                &actual,
+                style,
+            )
+            .unwrap(),
+            TextReader::from_epub_with_fonts(
+                epub_with_body(&body),
+                FontFamily::regular(FONT).with_italic(FONT).with_bold(FONT),
+                &actual,
+                style,
+            )
+            .unwrap()
+            .with_layout(LayoutOptions {
+                bold: true,
+                hyphenate: true,
+                ..Default::default()
+            })
+            .unwrap(),
+        ] {
+            for justified in [true, false] {
+                reader.set_justified(justified);
+                let anchor = reader.position();
+                let ranges = [0..4, 10..16];
+                reader.render_highlights(&mut actual, &ranges);
+                reader.paint_page(&mut reference, &ranges, mono::Ink::default());
+                assert!(
+                    actual.pixels() == reference.pixels(),
+                    "size {size} justified {justified}"
+                );
+                assert_eq!(anchor, reader.position());
+            }
+        }
+    }
+}

@@ -501,3 +501,96 @@ fn changing_refresh_never_enables_an_unprobed_panel_or_reuses_old_history() {
         }
     }
 }
+
+#[test]
+fn only_begun_refreshes_can_stage_and_failed_sync_forces_a_full_seed() {
+    for (fault, staged) in [
+        (Fault::Command(0x12), false),
+        (Fault::MissingPulse, false),
+        (Fault::Row(0x13), false),
+        (Fault::Stuck, true),
+        (Fault::Row(0x10), true),
+        (Fault::Command(0x02), true),
+        (Fault::None, true),
+    ] {
+        let mut panel = open();
+        let page = frame();
+        panel.enable_differential();
+        panel.present(&page).unwrap();
+        panel.0.writes.clear();
+        panel.0.fault = fault;
+        let mut calls = 0;
+        let result = panel.reader_turn(&page, &mut || calls += 1);
+        assert_eq!(result.is_ok(), fault == Fault::None);
+        assert_eq!(calls, usize::from(staged));
+        assert_eq!(panel.partial_turn(), result.is_ok());
+        if result.is_ok() {
+            panel.0.check_planes(true);
+        }
+    }
+}
+
+#[test]
+fn one_hundred_turns_keep_the_same_planes_cadence_and_voltage() {
+    let mut page = frame();
+    let mut panel = open();
+    panel.enable_differential();
+    panel.present(&page).unwrap();
+    for turn in 1..=100 {
+        panel.0.writes.clear();
+        for (i, row) in page.rows_mut().enumerate() {
+            row.fill(if (i + turn) % 19 < turn % 17 { 0 } else { 0xff });
+        }
+        panel.reader_turn(&page, &mut || {}).unwrap();
+        let partial = turn % 6 != 0;
+        let bench = cfg!(feature = "x4-bench-lut") && partial;
+        panel.0.check_planes(partial);
+        let writes = &panel.0.writes;
+        let setting = writes.iter().find(|w| w.0 == 0).unwrap();
+        assert_eq!(setting.1, [if bench { 0x3f } else { 0x1f }, 0x48]);
+        assert!(writes.iter().any(|w| w.0 == 0x82 && w.1 == [0x14]));
+        let tables: Vec<_> = writes
+            .iter()
+            .filter(|w| (0x20..=0x24).contains(&w.0))
+            .collect();
+        if bench {
+            assert_eq!(tables.len(), 5);
+            for (i, (command, data)) in tables.iter().enumerate() {
+                assert_eq!(*command, 0x20 + i as u8);
+                assert_eq!(data.len(), 42);
+                assert!(data[12..].iter().all(|b| *b == 0));
+            }
+            assert_eq!(tables[4].1[..6], [0, 10, 0, 0, 0, 1]);
+        } else {
+            assert!(tables.is_empty());
+        }
+    }
+    panel.0.writes.clear();
+    panel.present_key(&page, true, &mut || {}).unwrap();
+    assert!(!panel.0.writes.iter().any(|w| (0x20..=0x24).contains(&w.0)));
+}
+
+#[cfg(feature = "x4-bench-lut")]
+#[test]
+fn interrupted_table_load_never_triggers_the_panel_and_requires_a_full_seed() {
+    let page = frame();
+    for cmd in 0x20..=0x24 {
+        let mut panel = open();
+        panel.enable_differential();
+        panel.present(&page).unwrap();
+        panel.0.writes.clear();
+        panel.0.fault = Fault::Command(cmd);
+        assert!(
+            panel
+                .reader_turn(&page, &mut || panic!("untriggered"))
+                .is_err()
+        );
+        assert!(!panel.0.commands().contains(&0x04));
+        assert!(!panel.0.commands().contains(&0x12));
+        assert!(!panel.partial_turn());
+        panel.0.fault = Fault::None;
+        panel.0.writes.clear();
+        panel.reader_turn(&page, &mut || {}).unwrap();
+        panel.0.check_planes(false);
+    }
+}

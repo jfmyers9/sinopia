@@ -8,6 +8,7 @@ use crate::{
 mod breaks;
 mod jump;
 mod layout;
+mod mono;
 mod pages;
 mod search;
 #[cfg(feature = "shaping")]
@@ -1019,17 +1020,52 @@ impl<'a> TextReader<'a> {
     /// Ignore invalid boundaries and clip ranges at the end of the page.
     /// The ranges are borrowed and never retained by the reader.
     pub fn render_highlights(&self, frame: &mut Frame, ranges: &[Range<usize>]) {
+        self.paint_page(frame, ranges, mono::Ink::new(frame.format()));
+    }
+
+    fn paint_page(&self, frame: &mut Frame, ranges: &[Range<usize>], mut ink: mono::Ink) {
         frame.clear();
-        let (mut start, lines) = self.visible_lines();
-        let page_start = start;
-        let page = self.page_text();
-        let spans = self.source.spans();
-        for (i, line) in lines.iter().enumerate() {
+        self.paint_lines(frame, ranges, &mut ink, 0..usize::MAX, None);
+    }
+
+    // The foreground and idle painter share every positioning and ink decision.
+    fn paint_lines(
+        &self,
+        frame: &mut Frame,
+        ranges: &[Range<usize>],
+        ink: &mut mono::Ink,
+        subset: Range<usize>,
+        preview: Option<&pages::Page>,
+    ) {
+        let (page_start, lines, page, spans, source) = if let Some(p) = preview {
+            (
+                0,
+                p.lines.as_slice(),
+                p.text.as_str(),
+                p.spans.as_slice(),
+                p.text.as_str(),
+            )
+        } else {
+            let (base, lines) = self.visible_lines();
+            (
+                base,
+                lines,
+                self.page_text(),
+                self.source.spans(),
+                self.source.text(),
+            )
+        };
+        let mut start = if subset.start == 0 {
+            page_start
+        } else {
+            lines[subset.start - 1].end
+        };
+        for (i, line) in lines.iter().enumerate().take(subset.end).skip(subset.start) {
             let end = line.end;
             let font = self.metrics.typeface(line.heading);
             let top = self.metrics.top() + line.top;
             let baseline = top as f32 + font.ascent();
-            let text = self.source.text()[start..end].trim_end();
+            let text = source[start..end].trim_end();
             if line.blockquote && self.metrics.quote_indent > 0 {
                 let bar_x = self.metrics.left() + self.metrics.quote_indent / 4;
                 let bar_w = (usize::from(self.metrics.font_size) / 12).clamp(1, 3);
@@ -1058,6 +1094,7 @@ impl<'a> TextReader<'a> {
             #[cfg(not(feature = "shaping"))]
             let plain = true;
             if plain
+                && frame.format() == PixelFormat::Gray8
                 && spans.is_empty()
                 && place.extra == 0.0
                 && !self.metrics.options.bold
@@ -1067,6 +1104,7 @@ impl<'a> TextReader<'a> {
             } else {
                 self.metrics.draw_styled_line(
                     frame,
+                    ink,
                     line.heading,
                     place,
                     baseline,
@@ -1352,6 +1390,60 @@ impl<'a> TextReader<'a> {
         };
         self.page_ends.push(line.end);
         true
+    }
+
+    /// Chapter boundaries in the same 0..=1000 coordinates as book progress.
+    /// Visits chapter starts and the final end in order, without allocation
+    /// or archive I/O. Adjacent short chapters can share a coordinate.
+    pub fn chapter_boundaries(&self, mut visit: impl FnMut(usize, u16)) {
+        match &self.source {
+            Source::Stream(book, _) => {
+                let spine = book.spine();
+                let total: u128 = spine.iter().map(|item| u128::from(item.expanded())).sum();
+                if total == 0 {
+                    return;
+                }
+                let mut before = 0u128;
+                for (i, item) in spine.iter().enumerate() {
+                    visit(i, (before * 1000 / total) as u16);
+                    before += u128::from(item.expanded());
+                }
+                visit(spine.len(), 1000);
+            }
+            Source::Epub(book) if !book.text().is_empty() => {
+                for (i, ch) in book.chapters().iter().enumerate() {
+                    visit(
+                        i,
+                        (ch.start as u128 * 1000 / book.text().len() as u128) as u16,
+                    );
+                }
+                visit(book.chapters().len(), 1000);
+            }
+            _ => {}
+        }
+    }
+
+    /// Estimated chapter percentage for an incomplete streamed page index.
+    /// Raw XHTML includes markup. Never claim completion from a byte estimate.
+    pub fn estimated_chapter_percent(&self) -> Option<u8> {
+        let Source::Stream(book, pages) = &self.source else {
+            return None;
+        };
+        let bytes = u128::from(book.spine()[pages.chapter].expanded());
+        if bytes == 0 || pages.total_pages().is_some() {
+            return None;
+        }
+        Some(((pages.visible.range.end as u128 * 100 + bytes / 2) / bytes).clamp(1, 99) as u8)
+    }
+
+    /// Advance only the active streamed chapter, without moving the visible
+    /// page, writing cache files or presenting a frame. True requests another
+    /// idle tick. On error the optional scan stops until reflow or chapter exit.
+    pub fn index_chapter_idle(&mut self) -> Result<bool, EpubError> {
+        match &mut self.source {
+            Source::Stream(book, pages) => pages.idle_step(book, &self.metrics),
+            _ => Ok(false),
+        }
     }
 
     /// Chapter page count and whole-book progress without extra I/O.
@@ -1695,6 +1787,7 @@ impl<'a> Metrics<'a> {
     fn draw_styled_line(
         &self,
         frame: &mut Frame,
+        ink: &mut mono::Ink,
         heading: bool,
         place: Placement,
         baseline: f32,
@@ -1728,7 +1821,13 @@ impl<'a> Metrics<'a> {
             let baseline = baseline + run.shift();
             let position = point(place.left as f32 + x, baseline);
             let glyph = id.with_scale_and_position(run.font.scale().y * run.factor(), position);
-            if let Some(outline) = run.font.outline_glyph(glyph) {
+            let bold = run.bold || self.options.bold;
+            let outline = if !heading && run.variant == 0 && run.script.is_empty() && !run.italic {
+                ink.paint_or_outline(frame, run.font, glyph, if bold { bold_dx } else { 0 })
+            } else {
+                run.font.outline_glyph(glyph)
+            };
+            if let Some(outline) = outline {
                 let corner = outline.px_bounds().min;
                 outline.draw(|dx, dy, coverage| {
                     let py = corner.y as i32 + dy as i32;
@@ -1740,7 +1839,7 @@ impl<'a> Metrics<'a> {
                     };
                     let px = corner.x as i32 + dx as i32 + shear;
                     frame.blend_black(px, py, coverage);
-                    if run.bold || self.options.bold {
+                    if bold {
                         frame.blend_black(px + bold_dx, py, coverage);
                     }
                 });

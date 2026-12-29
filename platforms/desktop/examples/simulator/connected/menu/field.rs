@@ -170,6 +170,7 @@ impl<D: Display<Error = io::Error>> Menu<'_, D> {
                         | Key::Sleep
                         | Key::Wake
                         | Key::Home
+                        | Key::Idle
                         | Key::HoldHome
                         | Key::Power,
                     ) => {

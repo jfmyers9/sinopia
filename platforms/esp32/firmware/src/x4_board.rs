@@ -1,7 +1,7 @@
 //! Physical X4 Pro. Only the QY UC8179 signature documented by FreeInk
 //! 564922d is supported. See the board notes for hardware references.
 use sinopia_core::{Display, Frame, PixelFormat};
-use sinopia_esp32::x4::panel::scan_qy;
+use sinopia_esp32::x4::panel::scan_qy_bands;
 #[cfg(any(test, not(any(feature = "x4-inspect", feature = "x4-offline"))))]
 use sinopia_esp32::{
     waveshare::Button,
@@ -28,6 +28,8 @@ mod pins;
 #[cfg(feature = "x4-daily")]
 #[allow(unsafe_code)]
 mod power;
+#[cfg(feature = "x4-bench-lut")]
+mod reader_lut;
 #[cfg(all(not(test), feature = "x4-daily"))]
 pub(super) use power::start_board;
 #[cfg(all(test, feature = "x4-daily"))]
@@ -43,6 +45,15 @@ trait Bus {
     fn reset(&mut self, high_ms: u32, low_ms: u32, settle_ms: u32) -> io::Result<()>;
     fn read(&mut self, command: u8, bytes: &mut [u8]) -> io::Result<()>;
     fn write(&mut self, data: bool, bytes: &[u8]) -> io::Result<()>;
+    fn write_band(&mut self, rows: &[[u8; 100]; 8]) -> io::Result<()> {
+        for row in rows {
+            self.write(true, row)?;
+        }
+        Ok(())
+    }
+    fn drain_bands(&mut self) -> io::Result<()> {
+        Ok(())
+    }
     fn busy(&self) -> bool;
     fn delay(&mut self, ms: u32);
     fn now_ms(&self) -> u64;
@@ -56,7 +67,20 @@ trait Bus {
     }
 }
 
+// Only ordinary page turns carry work. A keyboard edit can be partial
+// but must never select the reader-specific comparison waveform.
+struct PageTurn<'a> {
+    prepare: &'a mut dyn FnMut(),
+}
+
 struct Panel<B>(B, #[cfg(feature = "x4-daily")] differential::History);
+
+#[derive(Default)]
+struct Phases {
+    power_on: u64,
+    waveform: u64,
+    stage: u64,
+}
 
 impl<B: Bus> Panel<B> {
     fn open(mut bus: B, enable_profile: bool) -> io::Result<Option<Self>> {
@@ -97,7 +121,10 @@ impl<B: Bus> Panel<B> {
     }
 
     fn wait(&mut self, busy: bool, limit_ms: u32, stage: &str) -> io::Result<()> {
-        let start = self.0.now_ms();
+        self.wait_since(self.0.now_ms(), busy, limit_ms, stage)
+    }
+
+    fn wait_since(&mut self, start: u64, busy: bool, limit_ms: u32, stage: &str) -> io::Result<()> {
         let interval = if busy { 1 } else { 10 };
         // Also bound iterations if the host's timer stalls.
         for _ in 0..=limit_ms / interval {
@@ -134,20 +161,28 @@ impl<B: Bus> Panel<B> {
 
     fn plane(&mut self, command: u8, frame: &Frame) -> io::Result<()> {
         self.0.command(command, &[])?;
-        scan_qy(frame, |_, bytes| self.0.write(true, bytes))?;
+        scan_qy_bands(frame, |_, rows| self.0.write_band(rows))?;
         self.white_rows(120)
     }
 
     fn white_rows(&mut self, count: usize) -> io::Result<()> {
-        const WHITE: [u8; 100] = [0xff; 100];
-        for _ in 0..count {
-            self.0.write(true, &WHITE)?;
+        const WHITE: [[u8; 100]; 8] = [[0xff; 100]; 8];
+        debug_assert!(count.is_multiple_of(8));
+        for _ in 0..count / 8 {
+            self.0.write_band(&WHITE)?;
         }
-        Ok(())
+        self.0.drain_bands()
     }
 
-    fn refresh(&mut self, partial: bool) -> io::Result<()> {
+    fn refresh(
+        &mut self,
+        partial: bool,
+        prepare: Option<&mut dyn FnMut()>,
+        phases: &mut Phases,
+    ) -> io::Result<()> {
+        let start = self.0.now_ms();
         self.power(true)?;
+        phases.power_on = self.0.now_ms().saturating_sub(start);
         // Keep the existing QY S3 VCOM setting for both OTP waveforms.
         self.0.command(0x82, &[0x14])?;
         if partial {
@@ -157,23 +192,37 @@ impl<B: Bus> Panel<B> {
             }
             self.0.command(0x91, &[])?;
         }
+        let start = self.0.now_ms();
         let trigger = self.0.command(0x12, &[]);
-        // A failed SPI acknowledgement can still have started a waveform.
-        // Give BUSY time to assert before attempting PTOUT or power-off.
+        // A failed acknowledgement may still have started a waveform.
+        // Preserve the completion wait but never stage on a trigger error.
         #[cfg(feature = "x4-daily")]
-        if self.1.enabled() {
-            return trigger.and(self.waveform());
+        if self.1.enabled() && trigger.is_err() {
+            return trigger.and(self.waveform(None, phases));
         }
         trigger?;
-        self.waveform()
+        self.waveform(prepare, phases)?;
+        phases.waveform = self.0.now_ms().saturating_sub(start);
+        Ok(())
     }
 
-    fn waveform(&mut self) -> io::Result<()> {
+    fn waveform(
+        &mut self,
+        prepare: Option<&mut dyn FnMut()>,
+        phases: &mut Phases,
+    ) -> io::Result<()> {
         self.wait(true, 50, "refresh assertion")?;
-        self.wait(false, 30_000, "refresh completion")
+        let start = self.0.now_ms();
+        if let Some(work) = prepare {
+            work();
+            phases.stage = self.0.now_ms().saturating_sub(start);
+        }
+        // Staging is part of the same deadline. Never issue panel commands
+        // or count the page until BUSY has actually cleared.
+        self.wait_since(start, false, 30_000, "refresh completion")
     }
 
-    fn draw(&mut self, frame: &Frame, partial: bool) -> io::Result<()> {
+    fn draw(&mut self, frame: &Frame, partial: bool, turn: Option<PageTurn<'_>>) -> io::Result<()> {
         if (frame.width(), frame.height(), frame.format()) != (480, 800, PixelFormat::Mono1) {
             return Err(io::ErrorKind::InvalidInput.into());
         }
@@ -193,17 +242,23 @@ impl<B: Bus> Panel<B> {
         self.0.command(0x50, &[0x29, 0x07])?;
         self.0.command(0xe0, &[0x02])?;
         self.0.command(0xe5, &[if partial { 0x5a } else { 0x1e }])?;
-        self.0.command(0x00, &[0x1f, 0x48])?; // factory B/W waveform
+        let experiment = cfg!(feature = "x4-bench-lut") && partial && turn.is_some();
+        self.0
+            .command(0x00, &[if experiment { 0x3f } else { 0x1f }, 0x48])?;
         if partial {
-            // UC8179 S3 whole-panel OTP differential. Reassert the
-            // existing PFS and gate scan. No window or custom LUT.
+            // UC8179 S3 whole-panel differential. No window.
             self.0.command(0x03, &[0])?;
             self.0.command(0xe1, &[0x02])?;
+            #[cfg(feature = "x4-bench-lut")]
+            if experiment {
+                reader_lut::load(&mut self.0)?;
+            }
         }
 
         #[cfg(feature = "x4-daily")]
         let transferred = self.0.now_ms();
-        let result = self.refresh(partial);
+        let mut phases = Phases::default();
+        let result = self.refresh(partial, turn.map(|t| t.prepare), &mut phases);
         // Never interrupt a waveform. On any idle error, attempt
         // cleanup but preserve the first failure for the reader.
         if self.0.busy() {
@@ -226,11 +281,21 @@ impl<B: Bus> Panel<B> {
             return result.and(Err(io::ErrorKind::TimedOut.into()));
         }
         #[cfg(feature = "x4-daily")]
-        let sync_ms = self.0.now_ms().saturating_sub(sync_start);
+        let off_start = self.0.now_ms();
+        #[cfg(feature = "x4-daily")]
+        let sync_ms = off_start.saturating_sub(sync_start);
         result.and(self.power(false))?;
         #[cfg(feature = "x4-daily")]
         {
-            let total = self.0.now_ms().saturating_sub(start);
+            let end = self.0.now_ms();
+            let total = end.saturating_sub(start);
+            println!(
+                "X4 phases on_ms={} wave_ms={} stage_ms={} off_ms={}",
+                phases.power_on,
+                phases.waveform,
+                phases.stage,
+                end.saturating_sub(off_start)
+            );
             let transfer = transferred.saturating_sub(start) + sync_ms;
             println!(
                 "X4 refresh ms={total} transfer_ms={transfer} panel_ms={} partial={partial} sync_ms={sync_ms}",
@@ -248,7 +313,7 @@ impl<B: Bus> Display for Panel<B> {
         #[cfg(feature = "x4-daily")]
         return self.update(frame, false);
         #[cfg(not(feature = "x4-daily"))]
-        self.draw(frame, false)
+        self.draw(frame, false, None)
     }
 }
 
