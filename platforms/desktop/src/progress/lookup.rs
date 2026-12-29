@@ -30,12 +30,21 @@ pub(super) fn load_dictionary(
         }
         Ok(FileReader::from(file))
     };
+    let file = |ext| path.with_extension(ext);
+    let data = if file("dict").try_exists().map_err(|_| LookupError::Io)? {
+        "dict"
+    } else {
+        "dict.dz"
+    };
     let mut index = StarDict::begin_open(
         open(path)?,
         open(&path.with_extension("idx"))?,
-        open(&path.with_extension("dict"))?,
-        16 * 1024,
+        open(&file(data))?,
+        64 * 1024,
     )?;
+    if file("syn").try_exists().map_err(|_| LookupError::Io)? {
+        index = index.with_synonyms(open(&file("syn"))?)?;
+    }
     while !cancelled() {
         if index.step(128)? {
             return index.finish();

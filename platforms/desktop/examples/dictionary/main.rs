@@ -22,15 +22,15 @@ const HELP: &str = "Usage:
   dictionary lookup FILE.ifo WORD
   dictionary install FILE.ifo STATE_DIR SLOT
 
-Use matching uncompressed .ifo, .idx and .dict files with 32-bit offsets
-and plain UTF-8 definitions (sametypesequence=m). Check validates file
+Use .ifo, .idx, .dict or .dict.dz and optional .syn with 32-bit offsets
+and plain UTF-8 or HTML definitions (m or h). Check validates file
 sizes, metadata and the index. Only lookup checks a definition.
 Close the reader and keep the files stable during installation.
 Choose an empty slot (1 to 4) in an existing state directory.";
 
 // Match sinopia_device's file and allocation limits. StarDict enforces the
 // record count and the headword and definition byte limits.
-const OPEN_HEAP: usize = 16 * 1024;
+const OPEN_HEAP: usize = 64 * 1024;
 const MAX_METADATA: u64 = 8 * 1024;
 const MAX_INDEX: u64 = 8 * 1024 * 1024;
 const MAX_DATA: u64 = i32::MAX as u64;
@@ -83,6 +83,8 @@ struct Set {
     ifo: Source,
     index: Source,
     data: Source,
+    data_ext: &'static str,
+    syn: Option<Source>,
 }
 
 impl Set {
@@ -93,12 +95,26 @@ impl Set {
         {
             return Err("Expected a .ifo file.".into());
         }
+        let exists = |ext: &str| match path.with_extension(ext).symlink_metadata() {
+            Ok(_) => Ok(true),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e),
+        };
+        let data_ext = match (exists("dict")?, exists("dict.dz")?) {
+            (true, true) => return Err("Choose either .dict or .dict.dz for this set.".into()),
+            (false, true) => "dict.dz",
+            _ => "dict",
+        };
         Ok(Self {
+            data_ext,
+            syn: exists("syn")?
+                .then(|| Source::open(&path.with_extension("syn"), MAX_INDEX))
+                .transpose()?,
             ifo: Source::open(path, MAX_METADATA).map_err(|e| format!("Cannot open .ifo ({e})"))?,
             index: Source::open(&path.with_extension("idx"), MAX_INDEX)
                 .map_err(|e| format!("Cannot open .idx ({e})"))?,
-            data: Source::open(&path.with_extension("dict"), MAX_DATA)
-                .map_err(|e| format!("Cannot open .dict ({e})"))?,
+            data: Source::open(&path.with_extension(data_ext), MAX_DATA)
+                .map_err(|e| format!("Cannot open .{data_ext} ({e})"))?,
         })
     }
 
@@ -109,6 +125,11 @@ impl Set {
             self.data.reader()?,
             OPEN_HEAP,
         )?;
+        let job = if let Some(syn) = &self.syn {
+            job.with_synonyms(syn.reader()?)?
+        } else {
+            job
+        };
         Ok((job.remaining(), job.finish()?))
     }
 }
@@ -142,8 +163,14 @@ fn run(args: &[OsString]) -> Result<Option<String>> {
             let set = Set::open(Path::new(path))?;
             set.validate()?;
             install::copy(&set, Path::new(root), base)?;
+            let extra = if set.syn.is_some() {
+                format!(", {base}.syn")
+            } else {
+                String::new()
+            };
             Ok(Some(format!(
-                "Installed and verified {base}.ifo, {base}.idx and {base}.dict."
+                "Installed and verified {base}.ifo, {base}.idx{extra} and {base}.{}.",
+                set.data_ext
             )))
         }
         _ => Err(HELP.into()),

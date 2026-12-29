@@ -91,6 +91,7 @@ fn resources_bound_active_count_and_disabled_storage() {
         path: PathBuf::new(),
         enabled,
         bytes: 1,
+        siblings: Vec::new(),
     };
     for (kind, n, limit) in [(Font, 32, 256 << 20), (Dictionary, 8, 512 << 20)] {
         let active: Vec<_> = (0..n).map(|_| item(true)).collect();
@@ -240,4 +241,50 @@ fn do_not_delete_unexpected_files_or_links() {
     std::os::unix::fs::symlink(&source, &private).unwrap();
     assert!(remove(root, Font, "Sail", "stale").is_err());
     assert_eq!(fs::read(&source).unwrap(), sinopia_fonts::SANS);
+}
+
+#[test]
+#[ignore = "requires extracted original GCIDE StarDict files"]
+fn original_gcide_staged_reopened_and_removed() {
+    use sinopia_core::dictionary::StarDict;
+    use sinopia_storage::FileReader;
+    let root = tempfile::tempdir().unwrap();
+    let source = PathBuf::from(std::env::var_os("SINOPIA_GCIDE").unwrap()).join("stardict.ifo");
+    let name = install(root.path(), Dictionary, &source).unwrap();
+    let paths = paths(root.path(), Dictionary);
+    let [path] = paths.as_slice() else {
+        panic!("one GCIDE expected")
+    };
+    let read = |ext: &str| FileReader::from(File::open(path.with_extension(ext)).unwrap());
+    let dict = StarDict::begin_open(read("ifo"), read("idx"), read("dict.dz"), 65536)
+        .unwrap()
+        .with_synonyms(read("syn"))
+        .unwrap()
+        .finish()
+        .unwrap();
+    assert!(
+        dict.lookup("aardwolf")
+            .unwrap()
+            .unwrap()
+            .contains("Aard-wolf")
+    );
+    let peak = allocation_counter::measure(|| {
+        let entry = dict.lookup("unabased").unwrap().unwrap();
+        assert_eq!(entry.len(), 29090);
+        assert!(!entry.contains("<span"));
+    });
+    eprintln!(
+        "Largest GCIDE entry additional Rust heap: {} bytes",
+        peak.bytes_max
+    );
+    assert!(peak.bytes_max < 256 * 1024);
+    drop(dict);
+    remove(
+        root.path(),
+        Dictionary,
+        &name,
+        &token(root.path(), Dictionary),
+    )
+    .unwrap();
+    assert!(!path.exists());
 }

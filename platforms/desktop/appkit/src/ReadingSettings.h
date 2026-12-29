@@ -104,7 +104,7 @@ int sinopia_exchange_directories(const char *a, const char *b) {
     picker.allowsMultipleSelection = NO;
     picker.prompt = replacing ? @"Choose" : @"Install";
     picker.message = dictionary
-        ? @"Choose a StarDict .ifo file next to its .idx and uncompressed .dict files."
+        ? @"Choose a StarDict .ifo file next to its .idx and .dict or .dict.dz files. Include .syn for synonyms."
         : @"Choose a TrueType or OpenType font to use in Sinopia.";
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"

@@ -1,11 +1,11 @@
 //! Install validates the staged bytes. One worker copies one file at a time
 //! and rejects truncation, growth or replacement before publishing anything.
 use super::{FONT_BYTES, Kind, regular_size};
-use sinopia_core::{Frame, PixelFormat, ReadAt, TextReader, TextStyle, dictionary::StarDict};
+use sinopia_core::{Frame, PixelFormat, TextReader, TextStyle, dictionary::StarDict};
 use sinopia_storage::FileReader;
 use std::{
     fs::{File, Metadata},
-    io::{self, BufRead, BufReader, Error, ErrorKind, Read, Write},
+    io::{self, Error, ErrorKind, Read, Write},
     path::Path,
 };
 
@@ -65,43 +65,14 @@ fn font(path: &Path) -> io::Result<()> {
 }
 
 fn dictionary(path: &Path) -> io::Result<()> {
-    let data = FileReader::from(File::open(path.with_extension("dict"))?);
-    let idx = path.with_extension("idx");
-    let job = StarDict::begin_open(
-        FileReader::from(File::open(path)?),
-        FileReader::from(File::open(&idx)?),
-        data,
-        16 << 10,
-    )
-    .map_err(Error::other)?;
-    let count = job.remaining();
-    job.finish().map_err(Error::other)?;
-    // StarDict checks headword order and index structure, but deliberately
-    // defers checking data slices to lookup. Verify them now, one at a time.
-    let data = FileReader::from(File::open(path.with_extension("dict"))?);
-    let mut index = BufReader::new(File::open(idx)?);
-    let mut scratch = [0; 8192];
-    let mut budget = 256usize << 20;
-    let bad = || Error::other("Invalid StarDict definition. Use uncompressed plain UTF-8 text.");
-    for _ in 0..count {
-        let skipped = index.skip_until(0)?;
-        if !(2..=256).contains(&skipped) {
-            return Err(bad());
-        }
-        let mut number = [0; 4];
-        index.read_exact(&mut number)?;
-        let offset = u64::from(u32::from_be_bytes(number));
-        index.read_exact(&mut number)?;
-        let len = u32::from_be_bytes(number) as usize;
-        budget = budget
-            .checked_sub(len)
-            .ok_or_else(|| Error::other("Definition scan exceeds 256 MiB."))?;
-        let bytes = scratch.get_mut(..len).ok_or_else(bad)?;
-        data.read_exact_at(offset, bytes).map_err(|_| bad())?;
-        let value = std::str::from_utf8(bytes).map_err(|_| bad())?;
-        if value.trim().is_empty() || value.contains('\0') {
-            return Err(bad());
-        }
+    let open = |ext: &str| File::open(path.with_extension(ext)).map(FileReader::from);
+    let parts = super::components(path)?;
+    let mut job = StarDict::begin_open(open("ifo")?, open("idx")?, open(parts[2].0)?, 64 << 10)
+        .map_err(Error::other)?;
+    if parts.len() == 4 {
+        job = job.with_synonyms(open("syn")?).map_err(Error::other)?;
     }
-    Ok(())
+    job.finish()
+        .and_then(|dict| dict.validate_definitions(256 << 20))
+        .map_err(Error::other)
 }
