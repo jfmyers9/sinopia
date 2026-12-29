@@ -13,25 +13,19 @@ enum Hit {
 }
 
 pub(super) struct Layout {
-    size: (i32, i32),
+    scale: f32,
     screen: std::mem::Discriminant<Screen>,
     hits: Vec<(Rect, Hit)>,
 }
 
 impl ServicesPanel {
-    pub(super) fn click(
-        &mut self,
-        x: u16,
-        y: u16,
-        frame: &Frame,
-        config: &mut SessionConfig,
-    ) -> Effect {
+    pub(super) fn click(&mut self, x: u16, y: u16, config: &mut SessionConfig) -> Effect {
         let layout = self.layout.get_mut().as_mut().unwrap();
         if layout.screen != std::mem::discriminant(&self.screen) {
             return Effect::None;
         }
-        let x = (usize::from(x) * layout.size.0 as usize / frame.width()) as i32;
-        let y = (usize::from(y) * layout.size.1 as usize / frame.height()) as i32;
+        let x = (x as f32 / layout.scale) as i32;
+        let y = (y as f32 / layout.scale) as i32;
         let Some(&(_, hit)) = layout.hits.iter().find(|(r, _)| r.contains(x, y)) else {
             return Effect::None;
         };
@@ -54,14 +48,15 @@ impl ServicesPanel {
         scale_percent: u16,
         paper: u32,
         ink: u32,
-    ) {
+    ) -> crate::window::InputSpace {
+        use crate::window::InputSpace;
         let scale = f32::from(scale_percent.max(1)) / 100.;
         self.layout.replace(None);
         if width == 0
             || (width as f32) < 680. * scale
             || ((pixels.len() / width) as f32) < 500. * scale
         {
-            return; // the compact list was already drawn into the host frame
+            return InputSpace::Page; // the compact list was already drawn into the host frame
         }
         let mut c = Canvas::new(pixels, width, scale, paper, ink);
         let (w, h) = (c.w, c.h);
@@ -286,10 +281,11 @@ impl ServicesPanel {
             }
         }
         self.layout.replace(Some(Layout {
-            size: (w, h),
+            scale,
             hits,
             screen: std::mem::discriminant(&self.screen),
         }));
+        InputSpace::window(pixels, width)
     }
 
     fn info(&self, config: &SessionConfig, view: &mut RenderedList) {
@@ -499,7 +495,7 @@ mod tests {
         let mut panel = ServicesPanel::open_sync(HostContext::default(), &config);
         for scale in [1, 2] {
             let mut pixels = vec![0; 1024 * 720 * scale * scale];
-            let frame = Frame::new(1024 * scale as u16, 720 * scale as u16, pixels.len()).unwrap();
+            let frame = Frame::new(760 * scale as u16, 684 * scale as u16, pixels.len()).unwrap();
             panel.screen = review();
             let paint = |p: &ServicesPanel, config: &SessionConfig, pixels: &mut [u32]| {
                 p.paint(

@@ -1020,17 +1020,29 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
             };
             command
         } else if self.overlay.is_open() {
-            if let Gesture::Tap(x, y) = gesture {
-                let hit = self
-                    .lookup
-                    .layout
-                    .get_mut()
-                    .as_ref()
-                    .and_then(|l| l.hit(frame, x, y));
-                if let Some(hit) = hit {
-                    return self.dictionary_hit(hit, frame);
+            // The word picker leaves the page behind it interactive. Only
+            // unclaimed contacts inside that page may select another word.
+            let gesture = if let Some(layout) = self.lookup.layout.get_mut().as_ref()
+                && let Gesture::Tap(x, y) | Gesture::Hold(x, y) = gesture
+            {
+                if let Some(hit) = layout.hit(x, y) {
+                    return if matches!(gesture, Gesture::Tap(..)) {
+                        self.dictionary_hit(hit, frame)
+                    } else {
+                        Change::None
+                    };
                 }
-            }
+                let Some((x, y)) = layout.viewport.page_point(frame, x, y) else {
+                    return Change::None;
+                };
+                if matches!(gesture, Gesture::Tap(..)) {
+                    Gesture::Tap(x, y)
+                } else {
+                    Gesture::Hold(x, y)
+                }
+            } else {
+                gesture
+            };
             let Some(command) = self
                 .overlay
                 .touch_command(self.screen.reader(), frame, gesture)
@@ -1260,9 +1272,17 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
         }
     }
 
-    fn paint_shelf(&self, pixels: &mut [u32], width: usize, paper: u32, ink: u32) {
+    fn paint_window(
+        &self,
+        pixels: &mut [u32],
+        width: usize,
+        paper: u32,
+        ink: u32,
+        page: crate::window::Viewport,
+    ) -> crate::window::InputSpace {
+        use crate::window::InputSpace;
         if self.overlay.is_open() && self.recovery.prompt.is_none() {
-            return self.paint_dictionary(pixels, width, paper, ink);
+            return self.paint_dictionary(pixels, width, paper, ink, page);
         }
         if self.tools.passage_panel() && self.recovery.prompt.is_none() {
             return self
@@ -1279,7 +1299,11 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
                 paper,
                 ink,
             );
+            if summary.dashboard.visible() {
+                return InputSpace::window(pixels, width);
+            }
         }
+        InputSpace::Page
     }
 
     fn paint_color(

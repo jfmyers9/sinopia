@@ -251,7 +251,7 @@ mod passages;
 
 #[test]
 fn saved_passages_preview_edit_and_remove_use_the_filtered_store_index() {
-    use sinopia_core::touch::Gesture::Tap;
+    use crate::window::window_click;
     let dir = tempfile::tempdir().unwrap();
     let bytes = include_bytes!("../../../../../examples/the-tide-clock.epub");
     let mut expected = passages::install(dir.path(), bytes);
@@ -267,7 +267,7 @@ fn saved_passages_preview_edit_and_remove_use_the_filtered_store_index() {
         )
         .unwrap();
     notes.update(4, "", Color::Green, true).unwrap();
-    let frame = Frame::new(1040, 700, 1040 * 700).unwrap();
+    let frame = Frame::new(760, 664, 760 * 664).unwrap();
     let reader =
         TextReader::from_publication(book.into(), 0, DEFAULT_FONT, &frame, TextStyle::new(22))
             .unwrap();
@@ -292,24 +292,62 @@ fn saved_passages_preview_edit_and_remove_use_the_filtered_store_index() {
         pixels
     };
     let all = paint(&view);
-    assert_eq!(view.touch(Tap(355, 108), &frame), Change::Redraw);
-    assert_eq!(view.touch(Tap(175, 260), &frame), Change::Redraw);
+    // All is entirely inside the left page gutter.
+    assert_eq!(
+        window_click(&mut view, &frame, (1040, 700), 201, 108),
+        Change::Redraw
+    );
+    assert_ne!(all, paint(&view));
+    assert_eq!(
+        window_click(&mut view, &frame, (1040, 700), 79, 108),
+        Change::Redraw
+    );
+    assert_eq!(all, paint(&view));
+    assert_eq!(
+        window_click(&mut view, &frame, (1040, 700), 355, 108),
+        Change::Redraw
+    );
+    assert_eq!(
+        window_click(&mut view, &frame, (1040, 700), 175, 260),
+        Change::Redraw
+    );
     let preview = paint(&view);
     assert_ne!(all, preview);
-    assert_eq!(view.touch(Tap(520, 660), &frame), Change::Redraw);
+    assert_eq!(
+        window_click(&mut view, &frame, (1040, 700), 520, 660),
+        Change::Redraw
+    );
     assert_eq!(view.tools.note_draft().unwrap().0.mark, expected[2]);
     assert_eq!(view.command(Command::Back, &frame), Change::Redraw);
     assert_eq!(preview, paint(&view));
-    assert_eq!(view.touch(Tap(390, 657), &frame), Change::Redraw);
-    assert_eq!(view.touch(Tap(610, 660), &frame), Change::Redraw);
+    assert_eq!(
+        window_click(&mut view, &frame, (1040, 700), 390, 657),
+        Change::Redraw
+    );
+    assert_eq!(
+        window_click(&mut view, &frame, (1040, 700), 610, 660),
+        Change::Redraw
+    );
     let confirmation = paint(&view);
     assert_ne!(confirmation, preview);
-    assert_eq!(view.touch(Tap(610, 660), &frame), Change::None);
-    assert_eq!(view.touch(Tap(590, 450), &frame), Change::Redraw);
+    assert_eq!(
+        window_click(&mut view, &frame, (1040, 700), 610, 660),
+        Change::None
+    );
+    assert_eq!(
+        window_click(&mut view, &frame, (1040, 700), 590, 450),
+        Change::Redraw
+    );
     assert_eq!(Marks::load(dir.path(), id).unwrap().entries(), expected);
-    assert_eq!(view.touch(Tap(610, 660), &frame), Change::Redraw);
+    assert_eq!(
+        window_click(&mut view, &frame, (1040, 700), 610, 660),
+        Change::Redraw
+    );
     assert_eq!(confirmation, paint(&view));
-    assert_eq!(view.touch(Tap(740, 450), &frame), Change::Redraw);
+    assert_eq!(
+        window_click(&mut view, &frame, (1040, 700), 740, 450),
+        Change::Redraw
+    );
     assert!(expected.pop().unwrap().end.is_some());
     assert_eq!(Marks::load(dir.path(), id).unwrap().entries(), expected);
     assert_eq!(view.screen.anchor(), anchor);
@@ -321,7 +359,10 @@ fn saved_passages_preview_edit_and_remove_use_the_filtered_store_index() {
         );
     }
     assert_eq!(view.command(Command::Down, &frame), Change::Redraw);
-    assert_eq!(view.touch(Tap(965, 660), &frame), Change::Closed);
+    assert_eq!(
+        window_click(&mut view, &frame, (1040, 700), 965, 660),
+        Change::Closed
+    );
     assert_eq!(view.screen.anchor(), expected.last().unwrap().start);
     assert_eq!(view.store.unwrap().0, [view.screen.anchor()]);
     assert_eq!(
@@ -362,4 +403,57 @@ fn paging_full_passage_sets_borrows_the_original_entries_without_heap_allocation
         });
         assert_eq!(measured.count_total, 0);
     }
+}
+
+#[test]
+fn compact_click_and_wide_preview_then_enter_reach_the_same_passage() {
+    use crate::window::window_click;
+    let bytes = include_bytes!("../../../../../examples/the-tide-clock.epub");
+    let dir = tempfile::tempdir().unwrap();
+    let expected = passages::install(dir.path(), bytes);
+    let book = Publication::open(&bytes[..]).unwrap();
+    let frame = Frame::new(560, 664, 560 * 664).unwrap();
+    let reader =
+        TextReader::from_publication(book.into(), 0, DEFAULT_FONT, &frame, TextStyle::new(22))
+            .unwrap();
+    let mut view = ReadingView::new(
+        ReaderScreen::new(reader, DEFAULT_FONT, 22),
+        Some(Writes::default()),
+        false,
+        None,
+        TestSink::default(),
+    )
+    .unwrap();
+    view.tools = tools::Tools::new(Some(dir.path()), &view.screen);
+    view.lifecycle(Cause::Open);
+    let anchor = view.screen.anchor();
+    let marks = || Shortcut::Reader(ReaderAction::Marks);
+    assert_eq!(view.shortcut(marks(), &frame), Change::Opened);
+    // A wider window previews the third row without moving or saving.
+    assert_eq!(
+        window_click(&mut view, &frame, (1040, 700), 180, 332),
+        Change::Redraw
+    );
+    assert_eq!(view.screen.anchor(), anchor);
+    assert!(view.store.as_ref().unwrap().0.is_empty());
+    assert_eq!(
+        handle_key(&mut view, &Key::Named(NamedKey::Enter), &frame),
+        Change::Closed
+    );
+    assert_eq!(view.screen.anchor(), expected[2].start);
+    assert_eq!(view.store.as_ref().unwrap().0, [expected[2].start]);
+
+    // Narrowing the window leaves the same 560-point book frame but
+    // switches back to the compact list. A gutter click must be ignored.
+    assert_eq!(view.shortcut(marks(), &frame), Change::Opened);
+    assert_eq!(
+        window_click(&mut view, &frame, (700, 700), 40, 302),
+        Change::None
+    );
+    assert_eq!(
+        window_click(&mut view, &frame, (700, 700), 180, 302),
+        Change::Closed
+    );
+    assert_eq!(view.screen.anchor(), expected[2].start);
+    assert_eq!(view.store.unwrap().0, [expected[2].start]);
 }

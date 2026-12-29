@@ -16,16 +16,17 @@ pub(super) enum Hit {
 }
 
 pub(super) struct Layout {
-    size: (i32, i32),
+    scale: f32,
+    pub viewport: crate::window::Viewport,
     bounds: Rect,
     hits: Vec<(Rect, Hit)>,
     pub page: Option<DefinitionPage>,
 }
 
 impl Layout {
-    pub fn hit(&self, frame: &Frame, x: u16, y: u16) -> Option<Hit> {
-        let x = (usize::from(x) * self.size.0 as usize / frame.width()) as i32;
-        let y = (usize::from(y) * self.size.1 as usize / frame.height()) as i32;
+    pub fn hit(&self, x: u16, y: u16) -> Option<Hit> {
+        let x = (x as f32 / self.scale) as i32;
+        let y = (y as f32 / self.scale) as i32;
         if !self.bounds.contains(x, y) {
             return None;
         }
@@ -73,19 +74,28 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> ReadingView<'_, S, F> {
         }
     }
 
-    pub(super) fn paint_dictionary(&self, pixels: &mut [u32], width: usize, paper: u32, ink: u32) {
+    pub(super) fn paint_dictionary(
+        &self,
+        pixels: &mut [u32],
+        width: usize,
+        paper: u32,
+        ink: u32,
+        viewport: crate::window::Viewport,
+    ) -> crate::window::InputSpace {
+        use crate::window::InputSpace;
         let scale = f32::from(self.screen.scale_percent()) / 100.;
         self.lookup.layout.replace(None);
         if width == 0
             || (width as f32) < 660. * scale
             || ((pixels.len() / width) as f32) < 460. * scale
         {
-            return;
+            return InputSpace::Page;
         }
         let mut c = Canvas::overlay(pixels, width, scale, paper, ink);
         let (w, h) = (c.w, c.h);
         let mut layout = Layout {
-            size: (w, h),
+            scale,
+            viewport,
             bounds: Rect(0, 0, w, h),
             hits: Vec::new(),
             page: None,
@@ -94,7 +104,9 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> ReadingView<'_, S, F> {
         let chain = self.dictionary.as_ref().filter(|_| word.is_some());
         let close = Hit::Key(Command::Back);
         if self.overlay.definition().is_none() {
-            let Some(word) = word else { return };
+            let Some(word) = word else {
+                return InputSpace::Page;
+            };
             // Leave the passage clickable and keep the controls off the query.
             let width = (w - 40).min(760);
             let x = (w - width) / 2;
@@ -312,5 +324,6 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> ReadingView<'_, S, F> {
             }
         }
         self.lookup.layout.replace(Some(layout));
+        InputSpace::window(pixels, width)
     }
 }

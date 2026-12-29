@@ -615,7 +615,7 @@ impl ServicesPanel {
             Gesture::Swipe(Direction::Down) => self.command(Command::Left, config),
             Gesture::Tap(x, y) => {
                 if self.layout.get_mut().is_some() {
-                    return self.click(x, y, frame, config);
+                    return self.click(x, y, config);
                 }
                 if matches!(self.screen, Screen::Busy { .. }) {
                     return Effect::None;

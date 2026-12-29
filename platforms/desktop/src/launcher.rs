@@ -797,7 +797,15 @@ impl WindowView for Launcher<'_> {
             _ => {}
         }
     }
-    fn paint_shelf(&self, pixels: &mut [u32], width: usize, paper: u32, ink: u32) {
+    fn paint_window(
+        &self,
+        pixels: &mut [u32],
+        width: usize,
+        paper: u32,
+        ink: u32,
+        page: crate::window::Viewport,
+    ) -> crate::window::InputSpace {
+        use crate::window::InputSpace;
         #[cfg(feature = "networking")]
         if let Some(panel) = &self.services {
             return panel.paint(
@@ -810,9 +818,9 @@ impl WindowView for Launcher<'_> {
             );
         }
         match &self.mode {
-            Mode::Library(view) => view.paint_shelf(pixels, width, paper, ink),
-            Mode::Book { view, .. } => view.paint_shelf(pixels, width, paper, ink),
-            _ => {}
+            Mode::Library(view) => view.paint_window(pixels, width, paper, ink, page),
+            Mode::Book { view, .. } => view.paint_window(pixels, width, paper, ink, page),
+            _ => InputSpace::Page,
         }
     }
     fn content(&self) -> &dyn View {

@@ -787,7 +787,15 @@ impl<'a, F: FnMut(&Path, &Frame, u16, Option<BookId>) -> Result<Opened<'a>>> Win
             view.paint_color(frame, output, stride, viewport);
         }
     }
-    fn paint_shelf(&self, pixels: &mut [u32], width: usize, paper: u32, ink: u32) {
+    fn paint_window(
+        &self,
+        pixels: &mut [u32],
+        width: usize,
+        paper: u32,
+        ink: u32,
+        page: crate::window::Viewport,
+    ) -> crate::window::InputSpace {
+        use crate::window::InputSpace;
         #[cfg(feature = "networking")]
         if let Some(panel) = &self.services {
             return panel.paint(
@@ -803,17 +811,19 @@ impl<'a, F: FnMut(&Path, &Frame, u16, Option<BookId>) -> Result<Opened<'a>>> Win
         if let Some(view) = &self.reader
             && self.service_title().is_none()
         {
-            return view.paint_shelf(pixels, width, paper, ink);
+            return view.paint_window(pixels, width, paper, ink, page);
         }
         if self.shelf.enabled
             && let Some(overview) = &self.overview
         {
-            return overview.paint(pixels, width, self.shelf.scale, paper, ink);
+            overview.paint(pixels, width, self.shelf.scale, paper, ink);
+            return InputSpace::Page;
         }
         if self.shelf.enabled
             && let Some(panel) = &self.notebook
         {
-            return panel.draw(pixels, width, self.shelf.scale, paper, ink);
+            panel.draw(pixels, width, self.shelf.scale, paper, ink);
+            return InputSpace::Page;
         }
         if self.shelf.enabled
             && self.reader.is_none()
@@ -830,6 +840,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16, Option<BookId>) -> Result<Opened<'a>>> Win
                 self.pending_books(),
             );
         }
+        InputSpace::Page
     }
     fn content(&self) -> &dyn View {
         match &self.reader {

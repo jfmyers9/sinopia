@@ -10,6 +10,7 @@ use crate::library::shelf::{
 pub(super) struct Layout {
     w: i32,
     h: i32,
+    scale: f32,
     left: i32,
     right: i32,
     split: i32,
@@ -17,12 +18,13 @@ pub(super) struct Layout {
 }
 
 impl Layout {
-    fn new(w: i32, h: i32) -> Self {
+    fn new(w: i32, h: i32, scale: f32) -> Self {
         let left = 28.max((w - 1160) / 2);
         let right = w - left;
         Self {
             w,
             h,
+            scale,
             left,
             right,
             split: left + ((right - left) * 42 / 100).min(440),
@@ -124,17 +126,18 @@ impl Tools {
         width: usize,
         paper: u32,
         ink: u32,
-    ) {
+    ) -> crate::window::InputSpace {
+        use crate::window::InputSpace;
         self.layout.set(None);
         let scale = f32::from(screen.scale_percent()) / 100.;
         if width == 0
             || (width as f32) < 760. * scale
             || ((pixels.len() / width) as f32) < 480. * scale
         {
-            return;
+            return InputSpace::Page;
         }
         let mut c = Canvas::new(pixels, width, scale, paper, ink);
-        let l = Layout::new(c.w, c.h);
+        let l = Layout::new(c.w, c.h, scale);
         self.layout.set(Some(l));
         let Layout {
             left,
@@ -147,7 +150,7 @@ impl Tools {
         let entries = self.marks.entries();
         if self.panel == Some(Panel::Remove) {
             let Some(index) = self.selected_mark() else {
-                return;
+                return InputSpace::window(pixels, width);
             };
             let entry = &entries[index];
             let (x, y) = (l.w / 2 - 260, l.h / 2 - 122);
@@ -176,7 +179,7 @@ impl Tools {
             );
             button(&mut c, l.cancel(), "Cancel", false);
             button(&mut c, l.confirm(), "Remove", true);
-            return;
+            return InputSpace::window(pixels, width);
         }
         let counts = Filter::counts(entries);
         let count = counts[self.filter as usize];
@@ -228,7 +231,7 @@ impl Tools {
                 17,
                 c.muted,
             );
-            return;
+            return InputSpace::window(pixels, width);
         }
         let page = self.mark_index / rows;
         let mut selected = None;
@@ -278,7 +281,7 @@ impl Tools {
             true,
         );
         let Some(entry) = selected else {
-            return;
+            return InputSpace::window(pixels, width);
         };
         let x = split + 24;
         let w = right - x;
@@ -360,17 +363,13 @@ impl Tools {
         );
         button(&mut c, l.remove(), "Remove…", false);
         button(&mut c, l.open(), "Go to passage", true);
+        InputSpace::window(pixels, width)
     }
 }
 
 impl<S: super::super::DesktopStore<Error: Display>, F: EventSink> ReadingView<'_, S, F> {
     pub(super) fn passage_tap(&mut self, l: Layout, frame: &Frame, x: u16, y: u16) -> Change {
-        let hit = |r: Rect| {
-            r.contains(
-                i32::from(x) * l.w / frame.width() as i32,
-                i32::from(y) * l.h / frame.height() as i32,
-            )
-        };
+        let hit = |r: Rect| r.contains((x as f32 / l.scale) as i32, (y as f32 / l.scale) as i32);
         if self.tools.panel == Some(Panel::Remove) {
             return if hit(l.cancel()) {
                 self.tool_command(Command::Back, frame)
