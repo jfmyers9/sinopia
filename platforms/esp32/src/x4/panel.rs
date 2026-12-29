@@ -51,7 +51,7 @@ impl<T: Transport> Driver<T> {
         self.transfer_crc
     }
 
-    fn transact(&mut self, frame: &Frame) -> io::Result<()> {
+    fn transact(&mut self, frame: &Frame, prepare: &mut dyn FnMut()) -> io::Result<()> {
         self.transport.begin()?;
         let mut hash = crc32fast::Hasher::new();
         scan(frame, |index, bytes| {
@@ -61,9 +61,12 @@ impl<T: Transport> Driver<T> {
         })?;
         self.transfer_crc = Some(hash.finalize());
         self.transport.refresh()?;
-        for _ in 0..MAX_BUSY_POLLS {
+        for poll in 0..MAX_BUSY_POLLS {
             if !self.transport.busy()? {
                 return self.transport.acknowledge();
+            }
+            if poll == 0 {
+                prepare();
             }
         }
         Err(io::ErrorKind::TimedOut.into())
@@ -74,11 +77,16 @@ impl<T: Transport> Display for Driver<T> {
     type Error = io::Error;
 
     fn present(&mut self, frame: &Frame) -> io::Result<()> {
+        self.present_with_work(frame, &mut || {})
+    }
+
+    fn present_with_work(&mut self, frame: &Frame, prepare: &mut dyn FnMut()) -> io::Result<()> {
         self.transfer_crc = None;
         if (frame.width(), frame.height(), frame.format()) != (WIDTH, HEIGHT, PixelFormat::Mono1) {
             return Err(io::ErrorKind::InvalidInput.into());
         }
-        self.transact(frame).inspect_err(|_| self.transport.abort())
+        self.transact(frame, prepare)
+            .inspect_err(|_| self.transport.abort())
     }
 }
 

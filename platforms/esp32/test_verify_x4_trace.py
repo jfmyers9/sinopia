@@ -58,6 +58,23 @@ def cycle(turn, seq, percent=90):
 
 
 class VerifyTrace(unittest.TestCase):
+    def test_overlapping_stage_is_inside_waveform_and_optional_on_legacy_logs(self):
+        records = []
+        for line in sequence(6):
+            if line in (FULL, FAST):
+                wave = 1600 if line == FULL else 700
+                records.append(f"X4 phases on_ms=30 wave_ms={wave} stage_ms=19 off_ms=40")
+            records.append(line)
+        result = analyze(records)
+        self.assertEqual(result["differential"]["ms"]["staging"]["p50"], 19)
+        self.assertEqual(result["cleanup"]["ms"]["waveform"]["p50"], 1600)
+        self.assertNotIn("staging", analyze(sequence(1))["differential"]["ms"])
+        for invalid in ([], [records[-4]] * 2, [records[-4].replace("stage_ms=19", "stage_ms=1800")],
+                        [records[-4].replace("on_ms=30", "on_ms=500")]):
+            with self.assertRaises(TraceError):
+                analyze([*records[:-4], *invalid, *records[-3:]])
+
+
     def test_sequenced_run_and_battery_pairs_include_charging_state(self):
         records = [*sequence(50), *cycle(50, 51)]
         for i in range(9):

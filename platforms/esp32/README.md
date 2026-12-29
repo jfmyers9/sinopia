@@ -652,12 +652,25 @@ heap bytes during preparation and the displayed CRC. Idle work excludes
 the scheduler delays. The test compares positions, turn counts and CRCs.
 The benchmarks exclude panel waits, physical SD and driver allocations.
 
+The daily firmware stages the position in the usual FAT `.new` file
+after the panel asserts BUSY on a page turn. The same reader task does
+the write and sync. It does not rotate the primary or backup, record a
+turn or advance reading time until the display succeeds. A failed panel
+can leave an unpublished scratch file. A failed stage keeps the ordinary
+pending-save retry. The simulator runs the same work on the first busy
+sample. The board keeps the original BUSY deadline, but a slow SD call
+can delay the next poll.
+
 On the reader, compare the same passages and type settings before and
 after a change. Record at least two full refresh cycles and separate
 partial and full results. Pair `X4 refresh` with the following `X4 step`
 for each turn. The step covers sampled input through post-display work,
 excluding key debounce. Transfer includes encoding and old-plane sync.
-Panel time includes power sequencing. Check image clarity, input count,
+Panel time includes power sequencing. The preceding `X4 phases` line
+splits out power-on, refresh command to BUSY completion, staging and
+power-off. Staging overlaps the waveform and must not be added to it.
+The trace verifier also accepts older captures without these lines.
+Check image clarity, input count,
 save and resume, internal memory and minimum stack alongside latency.
 See [measurements](../../docs/parity.md#x4-pro-page-turn-performance).
 
@@ -667,8 +680,9 @@ The hardware reference is FreeInk SDK revision
 `564922d1cf4d66f6df3829c3ffb94c171f7d143e`. Its
 `docs/xteink-x4pro-support.md`, `BoardConfig.h` XTEINK_X4_PRO profile,
 `XteinkDetect.cpp`, `Uc8179Driver.{cpp,h}` and `UcVcom.cpp` supply
-the pin mapping, probe timing and full monochrome profile. No SDK source
-or binary is linked.
+the pin mapping, probe timing and full monochrome profile. No SDK library
+is linked. The separate bench profile uses the attributed register data
+in [reader_lut.rs](firmware/src/x4_board/reader_lut.rs).
 
 - The [GPIO bus](firmware/src/x4_board/pins.rs) uses SCLK 12, bidirectional
   data 11, CS 13, DC 18, reset 14 and BUSY_N 6. Software SPI is mode 0,
@@ -679,7 +693,10 @@ or binary is linked.
 - After both probes and controller initialization, `x4-daily` hands the
   clock and data pins to [SPI2](firmware/src/x4_board/pins/spi.rs) at
   16 MHz. The driver requests DMA and sends eight 100-byte rows per
-  transaction. If initialization fails it tries the FIFO path before
+  transaction. The CPU encodes the next eight rows while the previous
+  transfer runs. It waits for completion before reusing the single DMA
+  slot, and drains the last white band before any other command. If
+  initialization fails it tries the FIFO path before
   any transmission, sending each row in two chunks of 64 and 36 bytes
   under one chip select. Check `X4 SPI dma=true` at startup. Only one
   transaction can be pending. A timeout stops the write. Other physical
@@ -700,6 +717,15 @@ or binary is linked.
   next refresh after five partials is full. Startup, wake, menus and
   uncertain controller state require a full cycle. No extra framebuffer
   or custom waveform table is needed. Check for ghosting on real glass.
+- The optional `x4-bench-lut` comparison profile selects FreeInk's
+  stock-derived S3 B/W transition tables only for differential reader
+  turns. Normal firmware builds omit the module. Both paths keep the
+  explicit old-plane copy, the same voltage and the same cleanup interval.
+  Compare ordinary and full turns separately, with at least five seconds
+  between forward presses. Check a dense page followed by a nearly empty
+  page in identical light. Inspect fine strokes, margins and white space
+  before the sixth turn and after cleanup. Stop on any regression. Host
+  traces cannot establish contrast, retention or a faster waveform.
 - BUSY_N must go low within 50 ms of the refresh and return high within
   30 seconds. Power-on and power-off also have bounded idle waits.
   A failed transfer stops the reading loop. After a power-on attempt,

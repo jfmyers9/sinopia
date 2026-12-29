@@ -142,7 +142,15 @@ impl Port for Spi {
         write(SELECT, high)
     }
 
-    fn send(&mut self, bytes: &[u8]) -> io::Result<()> {
+    fn queued(&self) -> bool {
+        self.pending
+    }
+
+    fn complete(&mut self) -> io::Result<()> {
+        self.finish()
+    }
+
+    fn queue(&mut self, bytes: &[u8]) -> io::Result<()> {
         if self.pending {
             return Err(io::ErrorKind::TimedOut.into());
         }
@@ -161,7 +169,7 @@ impl Port for Spi {
             .map_err(io::Error::other)?;
         }
         self.pending = true;
-        self.finish()
+        Ok(())
     }
 }
 

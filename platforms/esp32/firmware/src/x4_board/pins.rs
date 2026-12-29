@@ -210,10 +210,20 @@ impl Bus for Pins {
     fn write_band(&mut self, rows: &[[u8; 100]; 8]) -> io::Result<()> {
         #[cfg(feature = "x4-daily")]
         if let Some(spi) = &mut self.spi {
-            return spi.write(true, rows.as_flattened());
+            use transfer::Port;
+            return spi.band(rows);
         }
         for row in rows {
             self.write(true, row)?;
+        }
+        Ok(())
+    }
+
+    fn drain_bands(&mut self) -> io::Result<()> {
+        #[cfg(feature = "x4-daily")]
+        if let Some(spi) = &mut self.spi {
+            use transfer::Port;
+            return spi.drain_band();
         }
         Ok(())
     }

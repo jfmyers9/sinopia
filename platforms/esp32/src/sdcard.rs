@@ -502,7 +502,20 @@ impl<'a> Session<'a> {
         } else {
             self.render_page(frame)?;
         }
-        display.present(frame)?;
+        let mut staged = None;
+        if change == Change::Turned
+            && effects.save_position
+            && self.path.is_some()
+            && let Some(card) = self.card.as_ref().filter(|c| c.mounted_shelf)
+        {
+            let book = self.screen.reader().book_id();
+            let position = self.screen.anchor();
+            display.present_with_work(frame, &mut || {
+                staged = Some(card.progress.stage_fat_position(book, position));
+            })?;
+        } else {
+            display.present(frame)?;
+        }
         self.acknowledge(previous, effects);
         let (Some(card), Some(_)) = (&mut self.card, &self.path) else {
             return Ok(change);
@@ -510,7 +523,10 @@ impl<'a> Session<'a> {
         let book = self.screen.reader().book_id();
         if effects.save_position {
             let position = self.screen.anchor();
-            let result = card.progress.save(book, position);
+            let result = match staged {
+                Some(result) => result.and_then(|commit| commit()),
+                None => card.progress.save(book, position),
+            };
             self.pending.position = result.is_err().then_some(position);
             if let Err(error) = result {
                 println!(

@@ -206,12 +206,15 @@ struct Timed<'a, B> {
 impl<B: Bus> Display for Timed<'_, B> {
     type Error = io::Error;
     fn present(&mut self, frame: &Frame) -> io::Result<()> {
+        self.present_with_work(frame, &mut || {})
+    }
+    fn present_with_work(&mut self, frame: &Frame, prepare: &mut dyn FnMut()) -> io::Result<()> {
         let start = self.panel.0.now_ms();
         if let Some(poll) = self.poll.as_mut() {
             self.panel.present_key(frame, self.partial, poll)?;
         } else if self.step.turn {
             self.step.partial = self.panel.partial_turn();
-            self.panel.present_turn(frame)?;
+            self.panel.reader_turn(frame, prepare)?;
         } else {
             self.panel.present(frame)?;
         }

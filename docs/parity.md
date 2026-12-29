@@ -2,6 +2,21 @@
 
 ## X4 Pro page turn performance
 
+### Overlapping display work on the X4 Pro
+
+The [display driver](../platforms/esp32/README.md#page-turn-performance)
+encodes rows during DMA and stages the position while the panel is busy.
+The daily build retains the factory waveform, the old-image copy and the
+existing full-refresh cadence.
+
+A headless X4 Pro replay against `47639792` matched all 105 frames
+and the saved position across 50 forward turns, 50 backward turns,
+sleep and wake. A rejected presentation left the committed position
+and statistics unchanged. Both the default and experimental waveform
+drivers passed a 100-turn simulated controller trace. Physical latency,
+contrast and ghosting still require a device comparison. The measurements
+below predate this change.
+
 ### Idle prerendering on the X4 Pro simulator
 
 The firmware and daily simulator prepare one page ahead within a chapter.

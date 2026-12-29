@@ -20,6 +20,9 @@ from pathlib import Path
 import re
 import sys
 
+PHASES = re.compile(
+    r"phases on_ms=(\d+) wave_ms=(\d+) stage_ms=(\d+) off_ms=(\d+)"
+)
 REFRESH = re.compile(
     r"refresh ms=(\d+) transfer_ms=(\d+) panel_ms=(\d+) partial=(true|false) sync_ms=(\d+)"
 )
@@ -84,12 +87,17 @@ class Timings:
         )}
         self.count = self.over_target = self.expiry_risk = self.panel_over_target = 0
 
-    def add(self, refresh, step):
+    def add(self, refresh, step, phases):
         self.count += 1
         self.over_target += step[2] > TARGET_MS
         self.panel_over_target += refresh[2] > TARGET_MS
         self.expiry_risk += step[2] > KEY_EXPIRY_MS
-        for counts, value in zip(self.fields.values(), (*refresh, *step), strict=True):
+        values = (*refresh, *step)
+        if phases is not None:
+            for name in ("power_on", "waveform", "staging", "power_off"):
+                self.fields.setdefault(name, Counter())
+            values += phases
+        for counts, value in zip(self.fields.values(), values, strict=True):
             counts[value] += 1
 
     def summary(self):
@@ -134,7 +142,8 @@ class Gauge:
 
 class Run:
     def __init__(self):
-        self.page = self.refresh = self.step = None
+        self.page = self.refresh = self.step = self.phases = None
+        self.has_phases = None
         self.boot = self.asleep = self.partial = False
         self.buttons = self.touches = self.wakes = self.starts = 0
         self.streak = self.longest = self.since_full = 0
@@ -234,9 +243,9 @@ class Run:
                 self.touches += action == "touch"
                 self.streak = self.streak + 1 if action == "button" else 0
                 self.longest = max(self.longest, self.streak)
-                (self.fast if self.partial else self.cleanup).add(self.refresh, self.step)
+                (self.fast if self.partial else self.cleanup).add(self.refresh, self.step, self.phases)
         require(int(brightness) <= 100 and int(warmth) <= 100, "invalid light level")
-        self.page, self.refresh, self.step = current, None, None
+        self.page, self.refresh, self.step, self.phases = current, None, None, None
 
     def feed(self, line):
         require("SINOPIA FAIL" not in line, "firmware reported failure")
@@ -248,7 +257,7 @@ class Run:
         for failure in FAILURES:
             require(not text.startswith(failure), failure.strip())
         if m := WAKE.fullmatch(text):
-            require(not self.boot and self.refresh is None, "restart inside an incomplete event")
+            require(not self.boot and self.refresh is None and self.phases is None, "restart inside an incomplete event")
             power, reset, cause, mask = m.groups()
             # IDF 5.5.5 ESP_RST_DEEPSLEEP and ESP_SLEEP_WAKEUP_EXT1 on GPIO3.
             verified = (int(reset), int(cause), int(mask, 16)) == (8, 3, 8)
@@ -266,12 +275,22 @@ class Run:
             self.sample(*m.groups())
         elif m := SETTINGS.fullmatch(text):
             self.battery["settings"].observe(*m.groups())
+        elif m := PHASES.fullmatch(text):
+            require(self.refresh is None and self.phases is None, "duplicate or late refresh phases")
+            self.phases = tuple(map(int, m.groups()))
         elif m := REFRESH.fullmatch(text):
+            if self.has_phases is None:
+                self.has_phases = self.phases is not None
+            require(self.has_phases == (self.phases is not None), "inconsistent refresh phases")
             require(self.refresh is None, "unpaired refresh or missing input report")
             total, transfer, panel, partial, sync = m.groups()
             total, transfer, panel, sync = map(int, (total, transfer, panel, sync))
             require(total == panel + transfer and 0 < sync <= transfer and panel > 0,
                     "invalid refresh timing or missing plane sync")
+            if self.phases is not None:
+                on, wave, stage, off = self.phases
+                require(0 < on and 0 < off and 0 < wave and stage <= wave
+                        and on + wave + off <= panel, "invalid refresh phases")
             self.refresh = transfer, sync, panel, total
             self.partial = partial == "true"
         elif m := STEP.fullmatch(text):
@@ -294,14 +313,14 @@ class Run:
                     and not self.partial and self.step is None, "missing full sleep screen")
             require(not self.sequenced or self.checkpoint_light is not None,
                     "missing successful checkpoint before sleep")
-            self.asleep, self.refresh = True, None
-        elif text.startswith(("sample ", "refresh ", "step ", "power_wake=", "sleep ", "start ",
+            self.asleep, self.refresh, self.phases = True, None, None
+        elif text.startswith(("sample ", "phases ", "refresh ", "step ", "power_wake=", "sleep ", "start ",
                               "button ", "touch ", "settings ", "poll ", "home ", "frontlight ",
                               "home-hold ", "sleep-blocked ")):
             raise TraceError("malformed firmware record")
 
     def summary(self, presses, wakes, min_streak, max_p95_ms, require_battery):
-        require(not self.boot and self.refresh is None and
+        require(not self.boot and self.refresh is None and self.phases is None and
                 (self.asleep or self.checkpoint_light is None), "incomplete boot, refresh or sleep")
         if require_battery:
             require(self.sequenced and self.battery["checkpoint"].readings

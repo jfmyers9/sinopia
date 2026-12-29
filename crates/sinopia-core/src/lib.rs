@@ -79,4 +79,14 @@ pub trait View {
 pub trait Display {
     type Error;
     fn present(&mut self, frame: &Frame) -> Result<(), Self::Error>;
+
+    /// A slow display may call `prepare` once while refreshing. Work must
+    /// be safe to abandon on error. Only Ok acknowledges the frame.
+    fn present_with_work(
+        &mut self,
+        frame: &Frame,
+        _prepare: &mut dyn FnMut(),
+    ) -> Result<(), Self::Error> {
+        self.present(frame)
+    }
 }

@@ -451,3 +451,62 @@ fn interrupted_and_refused_frames_fall_back_and_previous_discards_a_ready_page()
         }
     }
 }
+
+#[test]
+fn staged_position_is_hidden_until_success_and_abandoned_on_failed_refresh() {
+    use sinopia_core::ProgressStore;
+    use sinopia_storage::FileProgressStore;
+    struct BusyPanel<'a> {
+        path: &'a std::path::Path,
+        committed: Vec<u8>,
+        reject: bool,
+        staged: Vec<u8>,
+    }
+    impl Display for BusyPanel<'_> {
+        type Error = io::Error;
+        fn present(&mut self, _: &Frame) -> io::Result<()> {
+            panic!("daily turns should offer work to the display")
+        }
+        fn present_with_work(&mut self, _: &Frame, work: &mut dyn FnMut()) -> io::Result<()> {
+            work();
+            self.staged = std::fs::read(self.path.with_extension("new"))?;
+            assert_ne!(self.staged, self.committed);
+            assert_eq!(std::fs::read(self.path)?, self.committed);
+            if self.reject {
+                return Err(io::Error::other("sync failed"));
+            }
+            Ok(())
+        }
+    }
+    for reject in [true, false] {
+        let card = fixture(150);
+        let mut host = Device::default();
+        let mut panel = Device::default();
+        let mut reader = second_chapter(&card, &mut host, &mut panel);
+        let session = reader.app().session();
+        let book = session.reader().book_id();
+        let old = session.displayed();
+        let turns = session.tools().totals().turns;
+        let root = card.0.join("Sinopia");
+        let path = root.join(format!("{book}.position"));
+        let mut busy = BusyPanel {
+            path: &path,
+            committed: std::fs::read(&path).unwrap(),
+            reject,
+            staged: vec![],
+        };
+        assert_eq!(reader.step(&mut busy, NEXT, &mut host).is_err(), reject);
+        assert!(!busy.staged.is_empty());
+        let session = reader.app().session();
+        assert_eq!(session.tools().totals().turns, turns + u64::from(!reject));
+        assert_eq!(session.displayed() == old, reject);
+        assert_eq!(
+            FileProgressStore::on_fat(root).load(book).unwrap(),
+            session.displayed()
+        );
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            if reject { busy.committed } else { busy.staged }
+        );
+    }
+}

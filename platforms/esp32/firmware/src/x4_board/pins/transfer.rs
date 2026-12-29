@@ -10,7 +10,34 @@ pub(crate) trait Port {
     fn dma(&self) -> bool;
     fn dc(&mut self, data: bool) -> io::Result<()>;
     fn cs(&mut self, high: bool) -> io::Result<()>;
-    fn send(&mut self, bytes: &[u8]) -> io::Result<()>;
+    // Queue copies into the single driver-owned slot. Only the CPU's
+    // encoding of the next band may overlap an outstanding transaction.
+    fn queued(&self) -> bool;
+    fn queue(&mut self, bytes: &[u8]) -> io::Result<()>;
+    fn complete(&mut self) -> io::Result<()>;
+
+    fn drain_band(&mut self) -> io::Result<()> {
+        if !self.queued() {
+            return Ok(());
+        }
+        self.complete().and(self.cs(true))
+    }
+
+    fn band(&mut self, rows: &[[u8; ROW]; 8]) -> io::Result<()> {
+        if !self.dma() {
+            return self.write_selected(true, rows.as_flattened());
+        }
+        self.drain_band()?;
+        self.dc(true)?;
+        if let Err(e) = self
+            .cs(false)
+            .and_then(|()| self.queue(rows.as_flattened()))
+        {
+            let _ = self.cs(true);
+            return Err(e);
+        }
+        Ok(())
+    }
 
     fn write_selected(&mut self, data: bool, bytes: &[u8]) -> io::Result<()> {
         if bytes.is_empty()
@@ -28,7 +55,8 @@ pub(crate) trait Port {
             self.dc(data)?;
             let result = self.cs(false).and_then(|()| {
                 for part in block.chunks(chunk) {
-                    self.send(part)?;
+                    self.queue(part)?;
+                    self.complete()?;
                 }
                 Ok(())
             });
@@ -56,6 +84,8 @@ mod tests {
         events: Vec<Event>,
         dma: bool,
         fail_at: Option<usize>,
+        pending: bool,
+        timeout: bool,
     }
 
     impl Mock {
@@ -80,10 +110,65 @@ mod tests {
             self.record(SelectHigh(high))
         }
 
-        fn send(&mut self, bytes: &[u8]) -> io::Result<()> {
-            assert!((1..=if self.dma { BAND } else { FIFO }).contains(&bytes.len()));
-            self.record(Bytes(bytes.to_vec()))
+        fn queued(&self) -> bool {
+            self.pending
         }
+        fn complete(&mut self) -> io::Result<()> {
+            assert!(self.pending);
+            if self.timeout {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            self.pending = false;
+            Ok(())
+        }
+
+        fn queue(&mut self, bytes: &[u8]) -> io::Result<()> {
+            assert!(!self.pending);
+            assert!((1..=if self.dma { BAND } else { FIFO }).contains(&bytes.len()));
+            self.record(Bytes(bytes.to_vec()))?;
+            self.pending = true;
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn overlap_changes_only_when_completion_is_collected() {
+        for dma in [true, false] {
+            let mut sync = Mock {
+                dma,
+                ..Default::default()
+            };
+            let mut piped = Mock {
+                dma,
+                ..Default::default()
+            };
+            for n in 0..75 {
+                let rows = [[n; ROW]; 8];
+                sync.write_selected(true, rows.as_flattened()).unwrap();
+                piped.band(&rows).unwrap();
+                assert_eq!(piped.queued(), dma);
+            }
+            piped.drain_band().unwrap();
+            assert!(!piped.queued());
+            assert_eq!(piped.events, sync.events);
+        }
+    }
+
+    #[test]
+    fn timeout_deselects_without_submitting_the_next_band() {
+        let mut port = Mock {
+            dma: true,
+            timeout: true,
+            ..Default::default()
+        };
+        port.band(&[[0; ROW]; 8]).unwrap();
+        assert_eq!(
+            port.band(&[[1; ROW]; 8]).unwrap_err().kind(),
+            io::ErrorKind::TimedOut
+        );
+        assert!(port.queued());
+        assert_eq!(port.events.len(), 4);
+        assert_eq!(port.events.last(), Some(&SelectHigh(true)));
     }
 
     #[test]
