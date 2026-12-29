@@ -31,6 +31,33 @@ every prepared Next. It does not measure real reading hit rates, physical
 SD saves, e-ink timing or battery life. The physical trial below predates
 prerendering.
 
+### Idle prerendering on the physical X4 Pro
+
+The owner repeated the six Next, six Previous sequence twice on
+`bafd0239`. All 24 turns matched the passages and type size from
+`63311190`. Both runs returned to the starting page. The owner
+reported faster, clear turns. The second run left at least 3.4 seconds
+of idle time before each Next. Times exclude pauses between presses.
+
+| Forward turn | Matched pairs | Previous | Spaced Next | Reduction |
+| --- | ---: | ---: | ---: | ---: |
+| Median time before display, partial refresh | 5 | 146 ms | 19 ms | 87.0% |
+| Median complete step, partial refresh | 5 | 1,149 ms | 1,016 ms | 11.6% |
+| Sixth turn, full refresh | 1 | 2,129 ms | 2,010 ms | 5.6% |
+| Sum of six forward steps | 6 | 7,868 ms | 7,106 ms | 9.7% |
+
+All six spaced forward turns reached display in 18–20 ms. In the first
+run, the first Next took 19 ms to reach display. The next five followed
+about 40 ms of idle time each and took 142–175 ms, consistent with the
+500 ms start delay. The serial log measures latency without a cache hit
+flag. Previous still took a median 146 ms before display on partial turns.
+The display itself took a median 862 ms on the spaced partial Next turns.
+
+No resets or skipped turns appeared in the trace. The minimum unused
+reader stack was 5,276 bytes. Free PSRAM was identical at all 24 post-turn
+samples. These samples exclude the idle allocation peak and the short
+USB-powered test does not establish battery cost.
+
 ### Glyph and transfer optimizations
 
 Compared with `52a879c6` using the [release benchmarks](../platforms/esp32/README.md#page-turn-performance)
