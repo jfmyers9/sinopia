@@ -216,14 +216,16 @@ mod tests {
 
     #[test]
     fn page_turns_stop_at_the_last_line_and_ignore_stale_controls() {
-        let mut overlay = DictionaryOverlay::default();
-        overlay.state = Some(State::Definition {
-            word: None,
-            body: "one two three four".into(),
-            pages: Default::default(),
-            kind: Kind::Entry,
-            expanded: true,
-        });
+        let mut overlay = DictionaryOverlay {
+            state: Some(State::Definition {
+                word: None,
+                body: "one two three four".into(),
+                pages: Default::default(),
+                kind: Kind::Entry,
+                expanded: true,
+            }),
+            ..Default::default()
+        };
         let fit = |s: &str| s.find(' ').map_or(s.len(), |n| n + 1);
         let page = overlay
             .definition_page(2, 100, fit, |i, line| assert_eq!(line, ["one", "two"][i]))

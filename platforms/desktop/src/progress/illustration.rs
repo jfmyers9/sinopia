@@ -96,16 +96,21 @@ impl Illustration {
             .min(w / 20)
             .min(h / 15);
         let (width, height) = (w - 2 * unit, h - 8 * unit);
-        let fit =
-            (width as f64 / self.image.width as f64).min(height as f64 / self.image.height as f64);
+        let fit = (width as f64 / self.image.width() as f64)
+            .min(height as f64 / self.image.height() as f64);
         let ratio = fit * self.zoom as f64;
         Layout {
             unit,
-            x: Axis::new(unit, width, ratio * self.image.width as f64, self.center.0),
+            x: Axis::new(
+                unit,
+                width,
+                ratio * self.image.width() as f64,
+                self.center.0,
+            ),
             y: Axis::new(
                 4 * unit,
                 height,
-                ratio * self.image.height as f64,
+                ratio * self.image.height() as f64,
                 self.center.1,
             ),
         }

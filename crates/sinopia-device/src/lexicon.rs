@@ -904,8 +904,9 @@ mod tests {
             tools.touch(Tap(240, 448), &reader, &frame, FONT),
             Change::Redraw
         );
+        // Reopening this validated source restores its sparse checkpoint.
+        assert!(tools.lexicon.ready.is_some());
         assert_eq!(tools.advance(&reader), Change::None);
-        assert_eq!(tools.advance(&reader), Change::Redraw);
         check(&tools, &mut frame, &long, 1);
         assert_eq!(
             tools.touch(Tap(470, 400), &reader, &frame, FONT),

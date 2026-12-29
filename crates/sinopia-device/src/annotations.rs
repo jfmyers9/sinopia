@@ -48,7 +48,7 @@ pub fn page_excerpt(text: &str) -> String {
 /// Reject stale anchors, wrong chapters and partial UTF-8 boundaries.
 pub fn mark(reader: &TextReader<'_>, start: ReadingPosition, end: Option<u64>) -> Option<Mark> {
     let pos = reader.position();
-    if start.chapter != pos.chapter {
+    if start.chapter != pos.chapter || end.is_some_and(|end| end <= start.byte_offset) {
         return None;
     }
     let page = reader.page_text();

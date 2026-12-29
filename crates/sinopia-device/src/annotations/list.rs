@@ -97,7 +97,7 @@ impl Mark {
         };
         match reader
             .chapter_label(index as usize)
-            .filter(|s| !s.is_empty())
+            .filter(|s| !s.trim().is_empty())
         {
             Some(label) => page_excerpt(label),
             None => format!("Chapter {}", u64::from(index) + 1),

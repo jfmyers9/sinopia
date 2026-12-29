@@ -353,6 +353,23 @@ impl<'a> TextReader<'a> {
             frame,
             style,
             inset,
+            LayoutOptions::default(),
+        )
+    }
+    pub(crate) fn plain_with_layout(
+        text: &'a str,
+        font: &'a [u8],
+        frame: &Frame,
+        style: TextStyle,
+        options: LayoutOptions,
+    ) -> Result<Self, TextError> {
+        Self::build(
+            Source::Plain(text.into()),
+            FontFamily::regular(font),
+            frame,
+            style,
+            0,
+            options,
         )
     }
 
@@ -380,7 +397,14 @@ impl<'a> TextReader<'a> {
         frame: &Frame,
         style: TextStyle,
     ) -> Result<Self, TextError> {
-        Self::build(Source::Epub(book), fonts, frame, style, 0)
+        Self::build(
+            Source::Epub(book),
+            fonts,
+            frame,
+            style,
+            0,
+            LayoutOptions::default(),
+        )
     }
 
     /// Open directly at a spine item. Pagination and byte ranges are local
@@ -509,6 +533,7 @@ impl<'a> TextReader<'a> {
         frame: &Frame,
         style: TextStyle,
         inset: u16,
+        options: LayoutOptions,
     ) -> Result<Self, TextError> {
         let mut metrics = Metrics::new(
             fonts,
@@ -517,7 +542,7 @@ impl<'a> TextReader<'a> {
             inset,
             0,
             !matches!(source, Source::Plain(_)),
-            LayoutOptions::default(),
+            options,
         )?;
         if let Source::Epub(book) = &source {
             metrics.language = book.language;

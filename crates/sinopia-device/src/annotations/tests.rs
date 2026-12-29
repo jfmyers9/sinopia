@@ -302,3 +302,18 @@ fn reviewed_replacement_checks_capacity_duplicates_and_stale_records_before_writ
     target.replace_with([]).unwrap();
     assert!(card.load().entries().is_empty());
 }
+
+#[test]
+fn empty_highlight_is_rejected_before_storage() {
+    let frame = sinopia_core::Frame::new(480, 800, 384000).unwrap();
+    let reader = TextReader::new(
+        "A short passage.",
+        sinopia_fonts::SERIF,
+        &frame,
+        sinopia_core::TextStyle::new(20),
+    )
+    .unwrap();
+    let anchor = reader.position();
+    assert!(super::mark(&reader, anchor, Some(anchor.byte_offset)).is_none());
+    assert!(super::mark(&reader, anchor, None).is_some());
+}

@@ -639,7 +639,7 @@ impl<'a> ReaderScreen<'a> {
                         4,
                         catalog
                             .font_bytes(index)
-                            .map(|bytes| (bytes, style.font_size)),
+                            .map(|bytes| (bytes, scale_style(style, self.scale_percent).font_size)),
                     );
                 }
                 let mut short: String = name.chars().take(16).collect();

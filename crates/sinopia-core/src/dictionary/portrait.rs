@@ -473,6 +473,14 @@ mod tests {
         // nor a long press on a button can accidentally submit a lookup.
         assert!(reader.page_byte_at(53, 342).is_some());
         assert_eq!(tap(&mut overlay, 53, 342), None);
+        // A native picker leaves the same word exposed on a fixed panel.
+        let mut native = DictionaryOverlay::default();
+        native.open(&reader);
+        assert_eq!(
+            native.select_word_at(&reader, 53, 342),
+            Some(Command::Select)
+        );
+        assert_eq!(native.select_word_at(&reader, 1, 1), None);
         assert_eq!(overlay.touch_command(&reader, &frame, Hold(330, 450)), None);
         assert_eq!(tap(&mut overlay, 330, 400), Some(Command::Down));
         assert_eq!(

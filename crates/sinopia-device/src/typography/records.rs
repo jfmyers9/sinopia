@@ -1,7 +1,9 @@
 //! Single writer. The host commits the legacy size first. This supplementary
 //! record is usable only for that size and book, even after FAT recovery.
 //! Format: "1 <book> <serif|sans> <size> <margin> <gap> <checksum>\n".
-//! Version 2 stores a PackedType in 64 ASCII bytes including checksum. The FAT helper reads at most 65 bytes
+//! Version 2 stores a PackedType in 64 ASCII bytes including checksum.
+//! Version 3 retains that bound for basic settings above 255 pixels by
+//! shortening the built-in face field. The FAT helper reads at most 65 bytes
 //! per candidate, syncs .new and keeps the last valid record as .bak.
 use super::PackedType;
 use sinopia_core::{
@@ -35,8 +37,8 @@ fn decode(text: &str) -> Option<([u8; 16], TypeDraft, bool)> {
     if !id.iter().all(u8::is_ascii_hexdigit) {
         return None;
     }
-    if version == "2" {
-        let packed = PackedType::decode(parts.next()?)?;
+    if matches!(version, "2" | "3") {
+        let packed = PackedType::read(parts.next()?, version == "3")?;
         if parts.next().is_some() || packed.face > 1 || packed.style.font_size == 0 || packed.quiet
         {
             return None;
@@ -169,6 +171,8 @@ pub fn save_draft(root: &Path, book: BookId, draft: TypeDraft) -> io::Result<()>
     if draft.settings.font > 1 || draft.settings.style.font_size == 0 {
         return Err(io::ErrorKind::InvalidInput.into());
     }
+    let style = draft.settings.style;
+    let wide = style.font_size > 255 || style.margin > 255 || style.line_gap > 255;
     let packed = PackedType {
         face: draft.settings.font as u64,
         style: draft.settings.style,
@@ -176,9 +180,10 @@ pub fn save_draft(root: &Path, book: BookId, draft: TypeDraft) -> io::Result<()>
         justified: draft.justified,
         quiet: false,
     }
-    .encode()
+    .write(wide)
     .ok_or(io::ErrorKind::InvalidInput)?;
-    let fields = format!("2 {book} {packed}");
+    let version = if wide { 3 } else { 2 };
+    let fields = format!("{version} {book} {packed}");
     let record = format!("{fields} {:08x}\n", checksum(&fields));
     fat::save(&record_path(root, book, true)?, &record, decode)
 }
@@ -291,6 +296,10 @@ mod tests {
         draft.settings.style.font_size = 43;
         save_compact(&state.0, id, draft).unwrap();
         assert_eq!(load_draft(&state.0, id, 43, false), draft);
+        draft.settings = settings(1, 300, 420, 512);
+        save_compact(&state.0, id, draft).unwrap();
+        assert_eq!(fs::metadata(state.record(id)).unwrap().len(), 64);
+        assert_eq!(load_draft(&state.0, id, 300, false), draft);
     }
 
     #[test]

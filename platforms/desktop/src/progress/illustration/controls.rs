@@ -103,7 +103,7 @@ impl Illustration {
         draw(
             frame,
             SANS,
-            &format!("{} × {} px", self.image.width, self.image.height),
+            &format!("{} × {} px", self.image.width(), self.image.height()),
             u,
             9 * u / 4,
             u,

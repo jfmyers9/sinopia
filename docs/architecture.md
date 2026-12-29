@@ -1023,7 +1023,10 @@ customized, they remain at their chosen pixel values.
 After presenting a changed layout the host saves the legacy size, then
 a [supplementary record](../crates/sinopia-device/src/typography/records.rs)
 under `typography/<BookId>.txt`. It holds the book ID, stable face key,
-size, margin, line gap and checksum in at most 52 bytes. Each file has
+size, margin, line gap and checksum. Basic records fit in 52 bytes.
+Extended layout records take 64 bytes. Version 2 uses one byte per basic
+setting. Version 3 uses a shorter built-in face key to fit 16-bit settings
+when one exceeds 255 pixels. Readers still accept versions 1 and 2. Each file has
 its own backup. The two writes are separate. An interruption can leave
 only the new size. If the supplementary record is missing or its size
 disagrees, the legacy size wins with Serif and proportional spacing.

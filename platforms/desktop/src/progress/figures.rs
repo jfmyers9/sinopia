@@ -36,8 +36,8 @@ impl Tile {
             return tile;
         }
         if let Some(raster) = bytes(reader, figure).and_then(|data| illustration(&data)) {
-            let w = width.min((raster.width * height / raster.height).max(1));
-            let h = height.min((raster.height * width / raster.width).max(1));
+            let w = width.min((raster.width() * height / raster.height()).max(1));
+            let h = height.min((raster.height() * width / raster.width()).max(1));
             if w.saturating_mul(h) <= 8 << 20 && tile.pixels.try_reserve_exact(w * h).is_ok() {
                 tile.left += (width - w) / 2;
                 tile.top += (height - h) / 2;

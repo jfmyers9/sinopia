@@ -233,12 +233,25 @@ fn dns_label(label: &str) -> bool {
         && !label.starts_with("xn--")
         && label
             .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_canonical_tailnet_hosts_are_accepted() {
+        assert!(tailnet_host("shelf-1.reader.ts.net"));
+        for host in [
+            "Shelf.reader.ts.net",
+            "shelf.Reader.ts.net",
+            "XN--ab.reader.ts.net",
+            "xn--ab.reader.ts.net",
+        ] {
+            assert!(!tailnet_host(host));
+        }
+    }
 
     const LOCAL: ReadingPosition = ReadingPosition {
         chapter: Some(1),

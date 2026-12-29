@@ -94,7 +94,7 @@ pub(crate) fn sleep_image(path: &std::path::Path) -> Result<Vec<u8>, &'static st
     }
     let image = Raster::decode(&data).ok_or(INVALID)?;
     drop(data);
-    let (width, height) = (image.width, image.height);
+    let (width, height) = (image.width(), image.height());
     let gray = image.into_gray();
     let mut frame = Frame::with_format(480, 800, PixelFormat::Mono1, 48_000).map_err(|_| MEMORY)?;
     if !frame.fit_grayscale(&gray, width, height) {

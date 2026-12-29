@@ -170,9 +170,8 @@ impl TypeDraft {
         let Some(font) = catalog.font_bytes(self.settings.font) else {
             return false;
         };
-        let Ok(mut reader) = TextReader::new(text, font, frame, self.settings.style)
-            .map_err(crate::EpubError::Layout)
-            .and_then(|reader| reader.with_layout(self.layout))
+        let Ok(mut reader) =
+            TextReader::plain_with_layout(text, font, frame, self.settings.style, self.layout)
         else {
             return false;
         };
@@ -215,11 +214,37 @@ mod tests {
             ""
         }
         fn font_bytes(&self, _: usize) -> Option<&[u8]> {
-            None
+            Some(include_bytes!(
+                "../../tests/fixtures/LiberationSerif-Regular.ttf"
+            ))
         }
         fn applied(&self, _: TypeSettings) {
             panic!("a draft cannot commit")
         }
+    }
+
+    #[test]
+    fn preview_applies_explicit_edges_before_margin_validation() {
+        let mut frame = Frame::new(200, 240, 48000).unwrap();
+        let draft = TypeDraft {
+            settings: TypeSettings {
+                font: 0,
+                style: TextStyle {
+                    font_size: 20,
+                    margin: 150,
+                    line_gap: 3,
+                },
+            },
+            layout: LayoutOptions {
+                left: Some(10),
+                right: Some(10),
+                top: Some(10),
+                bottom: Some(10),
+                ..Default::default()
+            },
+            justified: false,
+        };
+        assert!(draft.preview(&mut frame, &Fonts, "Short sample."));
     }
 
     #[test]

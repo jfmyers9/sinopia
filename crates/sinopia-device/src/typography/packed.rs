@@ -16,21 +16,32 @@ pub struct PackedType {
 
 impl PackedType {
     pub fn decode(payload: &str) -> Option<Self> {
+        Self::read(payload, false)
+    }
+
+    // Built-in face indices need only one bit. Version 3 trades six hex
+    // digits of the face key for 16-bit size, margin and gap.
+    pub(super) fn read(payload: &str, wide: bool) -> Option<Self> {
         if payload.len() != 35 || !payload.bytes().all(|b| b.is_ascii_hexdigit()) {
             return None;
         }
-        let face = u64::from_str_radix(&payload[..16], 16).ok()?;
-        let mut rest = &payload[16..];
-        let mut px = || {
-            let (field, tail) = rest.split_at(2);
+        let (key, mut rest) = payload.split_at(if wide { 10 } else { 16 });
+        let face = u64::from_str_radix(key, 16).ok()?;
+        let mut read = |digits| {
+            let (field, tail) = rest.split_at(digits);
             rest = tail;
             u16::from_str_radix(field, 16).ok()
         };
+        let n = if wide { 4 } else { 2 };
         let style = TextStyle {
-            font_size: px()?,
-            margin: px()?,
-            line_gap: px()?,
+            font_size: read(n)?,
+            margin: read(n)?,
+            line_gap: read(n)?,
         };
+        if style.font_size == 0 {
+            return None;
+        }
+        let mut px = || read(2);
         let edge = |n| (n != INHERIT).then_some(n);
         let flags = u8::from_str_radix(&payload[34..], 16).ok()?;
         let layout = LayoutOptions {
@@ -53,6 +64,10 @@ impl PackedType {
     }
 
     pub fn encode(self) -> Option<String> {
+        self.write(false)
+    }
+
+    pub(super) fn write(self, wide: bool) -> Option<String> {
         let Self {
             face,
             style,
@@ -60,10 +75,11 @@ impl PackedType {
             justified,
             quiet,
         } = self;
-        if [layout.left, layout.right, layout.top, layout.bottom]
-            .into_iter()
-            .flatten()
-            .any(|px| px >= INHERIT)
+        if style.font_size == 0
+            || [layout.left, layout.right, layout.top, layout.bottom]
+                .into_iter()
+                .flatten()
+                .any(|px| px >= INHERIT)
         {
             return None;
         }
@@ -71,8 +87,9 @@ impl PackedType {
             | (u8::from(layout.bold) << 1)
             | (u8::from(layout.hyphenate) << 2)
             | (u8::from(quiet) << 3);
+        let (key, n) = if wide { (10, 4) } else { (16, 2) };
         let packed = format!(
-            "{face:016x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{flags:x}",
+            "{face:0key$x}{:0n$x}{:0n$x}{:0n$x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{flags:x}",
             style.font_size,
             style.margin,
             style.line_gap,
@@ -85,4 +102,12 @@ impl PackedType {
         );
         (packed.len() == 35).then_some(packed)
     }
+}
+
+#[test]
+fn zero_size_is_not_an_applicable_typeface() {
+    let mut packed = PackedType::decode("00000000000000001c1507ffffffff00007").unwrap();
+    packed.style.font_size = 0;
+    assert_eq!(packed.encode(), None);
+    assert!(PackedType::decode("0000000000000000001507ffffffff00007").is_none());
 }

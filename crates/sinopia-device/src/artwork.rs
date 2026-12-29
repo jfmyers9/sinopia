@@ -21,8 +21,8 @@ pub struct Thumbnail {
 }
 
 pub struct Raster {
-    pub width: usize,
-    pub height: usize,
+    width: usize,
+    height: usize,
     channels: usize,
     bytes: Vec<u8>,
 }
@@ -32,6 +32,12 @@ pub fn dimensions(w: usize, h: usize) -> bool {
 }
 
 impl Raster {
+    pub fn width(&self) -> usize {
+        self.width
+    }
+    pub fn height(&self) -> usize {
+        self.height
+    }
     pub fn bytes(&self) -> &[u8] {
         &self.bytes
     }
@@ -94,6 +100,14 @@ impl Raster {
     // Every sample covers width * height source units, even when zoomed.
     // The channel sums fit in u32 at MAX_PIXELS. No enlarged raster is allocated.
     pub fn sample(&self, x: usize, y: usize, width: usize, height: usize) -> [u32; 3] {
+        // A missing target pixel has the same white background as alpha.
+        if x >= width
+            || y >= height
+            || width > usize::MAX / self.width
+            || height > usize::MAX / self.height
+        {
+            return [255; 3];
+        }
         let area = (self.width * self.height) as u32;
         let top = y * self.height;
         let bottom = top + self.height;
@@ -123,11 +137,11 @@ impl Raster {
         let width = self
             .width
             .min(max_width)
-            .min((self.width * max_height / self.height).max(1));
+            .min((self.width.saturating_mul(max_height) / self.height).max(1));
         let height = self
             .height
             .min(max_height)
-            .min((self.height * max_width / self.width).max(1));
+            .min((self.height.saturating_mul(max_width) / self.width).max(1));
         (width, height)
     }
 
@@ -218,4 +232,13 @@ fn png(data: &[u8], use_size: impl FnOnce(usize, usize) -> bool) -> Option<Raste
     reader.next_frame(&mut image.bytes).ok()?;
     reader.finish().ok()?;
     Some(image)
+}
+
+#[test]
+fn invalid_sampling_targets_are_white() {
+    let image = Raster::new(2, 2, 3).unwrap();
+    assert_eq!(image.gray(0, 0, 0, 0), 255);
+    assert_eq!(image.sample(4, 1, 4, 2), [255; 3]);
+    assert_eq!(image.gray(0, 2, 4, 2), 255);
+    assert_eq!(image.gray(usize::MAX - 1, 0, usize::MAX, 1), 255);
 }

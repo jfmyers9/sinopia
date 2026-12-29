@@ -33,7 +33,7 @@ fn x4_cover_downsamples_dimensions_even_when_encoded_bytes_already_fit() {
         assert!(png.len() <= x4_cover::MAX_BYTES);
         let raster = Raster::decode(&png).unwrap();
         assert_eq!(
-            (raster.width, raster.height, raster.channels()),
+            (raster.width(), raster.height(), raster.channels()),
             (480, 640, 1)
         );
         assert_eq!(raster.bytes()[64 * 480], 0);

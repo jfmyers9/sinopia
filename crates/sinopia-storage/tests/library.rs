@@ -623,6 +623,22 @@ fn bounded_layout_window_applies_to_focus_steps_and_wrap() {
         .unwrap()
         .map(Result::unwrap)
         .collect();
+    let mut initial = Shelf::open(&dir.0, None).unwrap();
+    for path in ["", "/", ".."] {
+        let bad = std::sync::Arc::from(std::path::Path::new(path));
+        assert!(
+            matches!(initial.origin().open(Some(vec![bad]),None), Err(e) if e.kind()==std::io::ErrorKind::InvalidInput)
+        );
+    }
+    let selected = initial.selected().unwrap().locations[0].clone();
+    assert!(!initial.revisit(2, 6).unwrap());
+    assert_eq!(initial.page_number(), 1);
+    assert_eq!(initial.selected().unwrap().locations[0], selected);
+    assert!(initial.turn_page(Input::Next).unwrap());
+    assert_eq!(initial.books().len(), 1);
+    assert_eq!(initial.books()[0].locations.len(), 5);
+    assert!(!initial.revisit(1, 1).unwrap());
+    assert_eq!(initial.page_number(), 2);
     for size in [0, 9] {
         assert!(Shelf::open_directory_window(vec![dir.0.clone()], Some(13), None, size).is_err());
         assert!(Shelf::open_paths_window(vec![], None, size).is_err());

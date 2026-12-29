@@ -61,9 +61,12 @@ pub(super) fn draw(
             for row in frame.rows_mut().skip(y - border).take(border) {
                 row[left..right].fill(0);
             }
-        } else if i != focus && i - 1 != focus {
+        } else if i != focus
+            && i - 1 != focus
+            && !(focus < adjustments && (i == adjustments || i == adjustments + 1))
+        {
             for row in frame.rows_mut().skip(y).take(2) {
-                row[left + u..right - 2 * u].fill(160);
+                row[left + 2 * u..right - 2 * u].fill(160);
             }
         }
         if i < adjustments {

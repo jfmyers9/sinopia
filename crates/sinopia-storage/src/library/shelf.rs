@@ -180,9 +180,6 @@ impl<const N: usize> EpubShelf<N> {
         current: Option<&Path>,
         page_size: usize,
     ) -> io::Result<Self> {
-        if paths.iter().any(|path| path.file_name().is_none()) {
-            return Err(io::ErrorKind::InvalidInput.into());
-        }
         Self::window(Source::Paths(Arc::new(paths)), current, None, page_size)
     }
 
@@ -262,7 +259,9 @@ impl<const N: usize> EpubShelf<N> {
         recent: Option<Arc<Recent>>,
         page_size: usize,
     ) -> io::Result<Self> {
-        if !(1..=N).contains(&page_size) {
+        if matches!(&source,Source::Paths(paths) if paths.iter().any(|p|p.file_name().is_none()))
+            || !(1..=N).contains(&page_size)
+        {
             return Err(io::ErrorKind::InvalidInput.into());
         }
         let mut shelf = Self {
@@ -374,7 +373,15 @@ impl<const N: usize> EpubShelf<N> {
                 self.page_size,
             );
         }
-        let mut next = Self {
+        let mut next = self.candidate();
+        if !next.step(Input::Next)? {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        Ok(next)
+    }
+
+    fn candidate(&mut self) -> Self {
+        Self {
             source: self.source.clone(),
             cursor: self.cursor.take(),
             recent: self.recent.clone(),
@@ -383,11 +390,7 @@ impl<const N: usize> EpubShelf<N> {
             page: self.page,
             page_size: self.page_size,
             focus: 0,
-        };
-        if !next.step(Input::Next)? {
-            return Err(io::ErrorKind::UnexpectedEof.into());
         }
-        Ok(next)
     }
 
     /// Forward traversal keeps a directory cursor. Backward traversal skips
@@ -419,10 +422,17 @@ impl<const N: usize> EpubShelf<N> {
         if row >= self.page_size || page.checked_mul(self.page_size).is_none() {
             return Ok(false);
         }
-        if self.page != page && !self.seek(page, false)? {
+        if self.page == page {
+            return Ok(self.focus_row(row));
+        }
+        // Directory sources can collapse duplicate files into one title.
+        // Commit only once the requested row exists in the loaded window.
+        let mut next = self.candidate();
+        if !next.seek(page, false)? || !next.focus_row(row) {
             return Ok(false);
         }
-        Ok(self.focus_row(row))
+        *self = next;
+        Ok(true)
     }
 
     fn seek(&mut self, page: usize, forward: bool) -> io::Result<bool> {
