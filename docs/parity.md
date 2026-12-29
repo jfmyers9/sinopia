@@ -1,10 +1,23 @@
 # Feature parity by platform
 
+## Round 45 · Dictionaries
+
+Work started from `f8c9574a`. Test the original extracted GCIDE package,
+a plain dictionary, source changes, long entries and aliases across the
+shared lookup engine and platform adapters. See the [round plan](roadmap.md#round-45--full-featured-high-performance-dictionaries).
+
+**X4 Pro installed · `f8c9574a`.** The reader booted with the saved passage,
+touch and frontlight. USB Drive mounted in Finder. The Mac verified the
+converted plain-text GCIDE files and read back three definitions. Native
+DictZip, on-reader lookup, SD latency and device heap still need a trial.
+
+## Earlier trials
+
 **Round 44 · [Footnotes and internal navigation](#round-44--footnotes-and-internal-navigation).**
 Desktop, Web and all three simulated device families passed offline
 preview and return checks. Physical validation remains open.
 
-**X4 Pro installed · `7b23116`.** Round 43 booted, reopened the saved
+**X4 Pro baseline · `7b23116`.** Round 43 booted, reopened the saved
 passage and passed the unplugged baseline. The owner enabled recording.
 The [week of reading](x4-batch.md) is underway. USB diagnostics export,
 touch after transfer and overnight drain still need physical evidence.
