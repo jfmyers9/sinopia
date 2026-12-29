@@ -56,7 +56,6 @@ impl<I: ReadAt, D: ReadAt> StarDictOpen<I, D> {
         {
             return Err(LookupError::Index);
         }
-        self.accelerate();
         for (i, index) in core::iter::once(&mut self.index)
             .chain(self.synonyms.as_mut())
             .enumerate()

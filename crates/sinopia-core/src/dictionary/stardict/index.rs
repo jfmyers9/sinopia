@@ -68,40 +68,31 @@ impl<I: ReadAt> Index<I> {
         source: I,
         len: u32,
         words: usize,
-        budget: usize,
+        budget: &mut usize,
+        aliases: usize,
     ) -> Result<Self, LookupError> {
         let n = words.div_ceil(STRIDE);
-        if n > budget / 4 {
-            return Err(LookupError::Limit);
-        }
+        let bytes = n * size_of::<u32>();
+        *budget = budget.checked_sub(bytes).ok_or(LookupError::Limit)?;
         let mut offsets = Vec::new();
         offsets
             .try_reserve_exact(n)
             .map_err(|_| LookupError::Limit)?;
+        // Four folded bytes per block avoid most small random SD reads.
+        // Use the on-disk comparator if this optional optimization won't fit.
+        let mut keys = Vec::new();
+        if *budget >= bytes + aliases.div_ceil(STRIDE) * size_of::<u32>()
+            && keys.try_reserve_exact(n).is_ok()
+        {
+            *budget -= bytes;
+        }
         Ok(Self {
             source,
             words,
             len,
             offsets,
-            keys: Vec::new(),
+            keys,
         })
-    }
-
-    pub(super) fn bytes(&self) -> usize {
-        self.words.div_ceil(STRIDE) * 4
-    }
-
-    // Four folded bytes per block avoid most small random SD reads.
-    // When this optional allocation does not fit, compare on disk.
-    pub(super) fn accelerate(&mut self, remaining: &mut usize) {
-        if *remaining >= self.bytes()
-            && self
-                .keys
-                .try_reserve_exact(self.words.div_ceil(STRIDE))
-                .is_ok()
-        {
-            *remaining -= self.bytes();
-        }
     }
 
     pub(super) fn push(&mut self, offset: u32, word: &[u8]) {

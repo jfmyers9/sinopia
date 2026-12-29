@@ -64,7 +64,7 @@ pub struct StarDictOpen<I, D> {
     synonyms: Option<Index<I>>,
     data: D,
     metadata: Metadata,
-    budget: usize,
+    remaining_heap: usize,
     cursor: IndexCursor,
     validated: usize,
     previous: [u8; MAX_WORD_BYTES],
@@ -131,13 +131,22 @@ impl<I: ReadAt, D: ReadAt> StarDict<I, D> {
         let bytes = read()?;
         let metadata = parse_ifo(&bytes, index_len)?;
         drop(bytes);
-        let index = Index::new(index, index_len as u32, metadata.words, max_heap_bytes)?;
+        let mut remaining_heap = max_heap_bytes;
+        // Reserve space for optional alias offsets before spending spare
+        // memory on folded prefixes. Neither validation loop allocates.
+        let index = Index::new(
+            index,
+            index_len as u32,
+            metadata.words,
+            &mut remaining_heap,
+            metadata.aliases,
+        )?;
         Ok(StarDictOpen {
             index,
             synonyms: None,
             data,
             metadata,
-            budget: max_heap_bytes,
+            remaining_heap,
             cursor: IndexCursor::new(index_len as u32),
             validated: 0,
             previous: [0; MAX_WORD_BYTES],
@@ -197,7 +206,8 @@ impl<I: ReadAt, D: ReadAt> StarDictOpen<I, D> {
             syn,
             len as u32,
             aliases,
-            self.budget - self.index.bytes(),
+            &mut self.remaining_heap,
+            0,
         )?);
         Ok(self)
     }
@@ -214,9 +224,6 @@ impl<I: ReadAt, D: ReadAt> StarDictOpen<I, D> {
         if let Some(error) = self.error {
             return Err(error);
         }
-        if self.validated == 0 && max_records != 0 {
-            self.accelerate();
-        }
         for _ in 0..max_records.min(self.remaining()) {
             if let Err(error) = self.validate_next() {
                 self.error = Some(error);
@@ -224,15 +231,6 @@ impl<I: ReadAt, D: ReadAt> StarDictOpen<I, D> {
             }
         }
         Ok(self.remaining() == 0)
-    }
-
-    fn accelerate(&mut self) {
-        let mut budget =
-            self.budget - self.index.bytes() - self.synonyms.as_ref().map_or(0, Index::bytes);
-        self.index.accelerate(&mut budget);
-        if let Some(syn) = self.synonyms.as_mut() {
-            syn.accelerate(&mut budget);
-        }
     }
 
     fn validate_next(&mut self) -> Result<(), LookupError> {
@@ -455,6 +453,7 @@ impl IndexCursor {
 
 #[cfg(test)]
 mod tests {
+    mod indexes;
     use super::*;
     use alloc::{format, vec};
     use core::cell::Cell;
