@@ -1,14 +1,17 @@
-//! Bounded random-access reader for uncompressed StarDict plain-text data.
+//! Bounded random-access reader for StarDict with optional DictZip and synonyms.
+mod cache;
+mod data;
+mod index;
 use crate::ReadAt;
 use alloc::{string::String, vec::Vec};
 use core::{cmp::Ordering, fmt, str};
+use index::Index;
 
 const MAX_IFO_BYTES: usize = 8 * 1024;
 const MAX_INDEX_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_WORDS: usize = 250_000;
 const MAX_WORD_BYTES: usize = 255;
 const MAX_RECORD_BYTES: usize = MAX_WORD_BYTES + 1 + 8;
-const MAX_DEFINITION_BYTES: usize = 8 * 1024;
 const STRIDE: usize = 64;
 const READ_BUFFER: usize = 2048;
 
@@ -37,26 +40,32 @@ impl fmt::Display for LookupError {
 
 impl core::error::Error for LookupError {}
 
-/// One StarDict 2.4.2 or 3.0.0 dictionary with 32-bit offsets and
-/// `sametypesequence=m`. Supply stable uncompressed .ifo, .idx and .dict
-/// sources. Only one offset per 64 index entries is retained in memory.
+/// StarDict 2.4.2 or 3.0.0 with 32-bit offsets, plain text or HTML.
+/// Keep the supplied sources stable throughout validation and lookup.
 pub struct StarDict<I, D> {
-    index: I,
-    data: D,
-    index_len: u32,
-    data_len: u64,
-    checkpoints: Vec<u32>,
+    index: Index<I>,
+    synonyms: Option<Index<I>>,
+    data: data::Definitions<D>,
+    metadata: Metadata,
 }
 
-/// Pending index validation. Drop the job between batches to release both
-/// sources and the partial index. Only a successful finish exposes a dictionary.
+struct Metadata {
+    words: usize,
+    aliases: usize,
+    html: bool,
+    crc: u32,
+}
+
+/// Drop the validation job between batches to release its sources and
+/// partial sparse indexes. Both files share one cursor and record quota.
 #[must_use = "dropping the job cancels dictionary opening"]
 pub struct StarDictOpen<I, D> {
-    index: I,
+    index: Index<I>,
+    synonyms: Option<Index<I>>,
     data: D,
+    metadata: Metadata,
+    budget: usize,
     cursor: IndexCursor,
-    checkpoints: Vec<u32>,
-    words: usize,
     validated: usize,
     previous: [u8; MAX_WORD_BYTES],
     previous_len: usize,
@@ -71,8 +80,9 @@ impl<I: ReadAt, D: ReadAt> StarDict<I, D> {
 
     /// Read metadata and reserve the sparse index without reading index records.
     /// `max_heap_bytes` caps each of the two non-overlapping payloads (metadata
-    /// and checkpoint offsets). The format limits still apply. Source storage,
-    /// allocator overhead and the job's inline buffers are separate.
+    /// and combined checkpoints). Allow 64 KiB for both indexes with prefix
+    /// acceleration. Source storage, allocator overhead, the job's inline
+    /// buffers and definition decoding have separate limits.
     pub fn begin_open(
         ifo: impl ReadAt,
         index: I,
@@ -119,23 +129,16 @@ impl<I: ReadAt, D: ReadAt> StarDict<I, D> {
             return Err(LookupError::Limit);
         }
         let bytes = read()?;
-        let words = parse_ifo(&bytes, index_len)?;
+        let metadata = parse_ifo(&bytes, index_len)?;
         drop(bytes);
-
-        let count = words.div_ceil(STRIDE);
-        if count > max_heap_bytes / size_of::<u32>() {
-            return Err(LookupError::Limit);
-        }
-        let mut checkpoints = Vec::new();
-        checkpoints
-            .try_reserve_exact(count)
-            .map_err(|_| LookupError::Limit)?;
+        let index = Index::new(index, index_len as u32, metadata.words, max_heap_bytes)?;
         Ok(StarDictOpen {
             index,
+            synonyms: None,
             data,
+            metadata,
+            budget: max_heap_bytes,
             cursor: IndexCursor::new(index_len as u32),
-            checkpoints,
-            words,
             validated: 0,
             previous: [0; MAX_WORD_BYTES],
             previous_len: 0,
@@ -147,7 +150,7 @@ impl<I: ReadAt, D: ReadAt> StarDict<I, D> {
     /// lowercase. Repeat in that order with all U+2019 replaced by ASCII
     /// apostrophes. No other normalization or case folding is performed.
     ///
-    /// At most six distinct sparse searches (up to 65 sequential records
+    /// At most six distinct spellings per index (up to 65 sequential records
     /// each) share one 255-byte scratch buffer for variants. Empty queries
     /// and queries over 255 UTF-8 bytes miss. Skip oversized expansions
     /// without truncating. The first duplicate wins and errors stop lookup.
@@ -155,104 +158,53 @@ impl<I: ReadAt, D: ReadAt> StarDict<I, D> {
         if word.is_empty() || word.len() > MAX_WORD_BYTES {
             return Ok(None);
         }
-        let Some((offset, size)) = self.find_entry(word)? else {
-            return Ok(None);
-        };
-        if size == 0 || u64::from(offset) + u64::from(size) > self.data_len {
-            return Err(LookupError::Definition);
+        // Prefer all ordinary headword matches to aliases.
+        if let Some((offset, size)) = self.index.find_entry(word, false)? {
+            return self.definition_at(offset, size).map(Some);
         }
-        if size > MAX_DEFINITION_BYTES as u32 {
-            return Err(LookupError::Limit);
-        }
-        let mut bytes = buffer(size as usize)?;
-        self.data
-            .read_exact_at(u64::from(offset), &mut bytes)
-            .map_err(|_| LookupError::Io)?;
-        let definition = String::from_utf8(bytes).map_err(|_| LookupError::Definition)?;
-        if definition.contains('\0') || definition.trim().is_empty() {
-            return Err(LookupError::Definition);
-        }
-        Ok(Some(definition))
-    }
-
-    fn find_entry(&self, word: &str) -> Result<Option<(u32, u32)>, LookupError> {
-        if let Some(entry) = self.find(word.as_bytes())? {
-            return Ok(Some(entry));
-        }
-        let ascii = word.bytes().any(|b| b.is_ascii_uppercase());
-        // Only a changed non-ASCII scalar can distinguish Unicode lowercase
-        // from the ASCII probe, even when one scalar expands into several.
-        let unicode = word
-            .chars()
-            .any(|c| !c.is_ascii() && c.to_lowercase().ne(core::iter::once(c)));
-        let mut scratch = [0; MAX_WORD_BYTES];
-        for straighten in [false, true] {
-            if straighten && !word.contains('’') {
-                break;
-            }
-            let spelling = word
-                .chars()
-                .map(|c| if straighten && c == '’' { '\'' } else { c });
-            if (straighten || ascii)
-                && let Some(key) = encode(spelling.clone(), &mut scratch)
-            {
-                if straighten && let Some(entry) = self.find(key)? {
-                    return Ok(Some(entry));
-                }
-                if ascii {
-                    key.make_ascii_lowercase();
-                    if let Some(entry) = self.find(key)? {
-                        return Ok(Some(entry));
-                    }
-                }
-            }
-            if unicode
-                && let Some(key) = encode(spelling.flat_map(char::to_lowercase), &mut scratch)
-                && let Some(entry) = self.find(key)?
-            {
-                return Ok(Some(entry));
-            }
+        if let Some(aliases) = &self.synonyms
+            && let Some((ordinal, _)) = aliases.find_entry(word, true)?
+        {
+            let (offset, size) = self.index.entry(ordinal as usize)?;
+            return self.definition_at(offset, size).map(Some);
         }
         Ok(None)
     }
 
-    fn find(&self, word: &[u8]) -> Result<Option<(u32, u32)>, LookupError> {
-        if self.checkpoints.is_empty() {
-            return Ok(None);
-        }
-        let mut cursor = IndexCursor::new(self.index_len);
-        let (mut lo, mut hi) = (0, self.checkpoints.len());
-        // Use the block before the first checkpoint >= word to find the
-        // first exact match even when duplicates straddle a block boundary.
-        while lo < hi {
-            let mid = lo + (hi - lo) / 2;
-            cursor.at = self.checkpoints[mid];
-            let record = cursor.next(&self.index)?.ok_or(LookupError::Index)?;
-            if compare(record.word.as_bytes(), word) == Ordering::Less {
-                lo = mid + 1;
-            } else {
-                hi = mid;
-            }
-        }
-        cursor.at = self.checkpoints[lo.saturating_sub(1)];
-        for _ in 0..=STRIDE {
-            let Some(record) = cursor.next(&self.index)? else {
-                break;
-            };
-            match compare(record.word.as_bytes(), word) {
-                Ordering::Equal => return Ok(Some((record.offset, record.size))),
-                Ordering::Greater => break,
-                Ordering::Less => {}
-            }
-        }
-        Ok(None)
+    /// Decode a raw .idx range, for hosts validating a staged install.
+    pub fn definition_at(&self, offset: u32, size: u32) -> Result<String, LookupError> {
+        self.data.lookup(offset, size)
     }
 }
 
 impl<I: ReadAt, D: ReadAt> StarDictOpen<I, D> {
+    /// Attach an optional StarDict .syn before validation starts. The
+    /// .ifo must declare synwordcount. Without this source, all main
+    /// entries remain searchable even if aliases were declared.
+    pub fn with_synonyms(mut self, syn: I) -> Result<Self, LookupError> {
+        if self.synonyms.is_some() || self.validated != 0 || self.error.is_some() {
+            return Err(LookupError::Index);
+        }
+        let len = syn.size().map_err(|_| LookupError::Io)?;
+        if len > MAX_INDEX_BYTES {
+            return Err(LookupError::Limit);
+        }
+        let aliases = self.metadata.aliases;
+        if aliases == 0 || len < 6 * aliases as u64 {
+            return Err(LookupError::Index);
+        }
+        self.synonyms = Some(Index::new(
+            syn,
+            len as u32,
+            aliases,
+            self.budget - self.index.bytes(),
+        )?);
+        Ok(self)
+    }
+
     /// Number of declared records still to validate.
     pub fn remaining(&self) -> usize {
-        self.words - self.validated
+        self.index.words + self.synonyms.as_ref().map_or(0, |syn| syn.words) - self.validated
     }
 
     /// Validate at most `max_records` entries. A zero budget polls without I/O.
@@ -262,33 +214,60 @@ impl<I: ReadAt, D: ReadAt> StarDictOpen<I, D> {
         if let Some(error) = self.error {
             return Err(error);
         }
+        if self.validated == 0 && max_records != 0 {
+            self.accelerate();
+        }
         for _ in 0..max_records.min(self.remaining()) {
             if let Err(error) = self.validate_next() {
                 self.error = Some(error);
                 return Err(error);
             }
         }
-        if self.remaining() != 0 {
-            return Ok(false);
+        Ok(self.remaining() == 0)
+    }
+
+    fn accelerate(&mut self) {
+        let mut budget =
+            self.budget - self.index.bytes() - self.synonyms.as_ref().map_or(0, Index::bytes);
+        self.index.accelerate(&mut budget);
+        if let Some(syn) = self.synonyms.as_mut() {
+            syn.accelerate(&mut budget);
         }
-        if self.cursor.at != self.cursor.length {
-            return Err(LookupError::Index);
-        }
-        Ok(true)
     }
 
     fn validate_next(&mut self) -> Result<(), LookupError> {
+        let alias = self.validated >= self.index.words;
+        let (index, ordinal) = if alias {
+            let syn = self.synonyms.as_mut().ok_or(LookupError::Index)?;
+            let ordinal = self.validated - self.index.words;
+            if ordinal == 0 {
+                self.cursor = IndexCursor::new(syn.len);
+                self.previous_len = 0;
+            }
+            (syn, ordinal)
+        } else {
+            (&mut self.index, self.validated)
+        };
         let at = self.cursor.at;
-        let record = self.cursor.next(&self.index)?.ok_or(LookupError::Index)?;
+        let record = self
+            .cursor
+            .next(&index.source, alias)?
+            .ok_or(LookupError::Index)?;
+        if alias && record.offset as usize >= self.metadata.words {
+            return Err(LookupError::Index);
+        }
         let word = record.word.as_bytes();
         if compare(&self.previous[..self.previous_len], word) == Ordering::Greater {
             return Err(LookupError::Index);
         }
-        if self.validated.is_multiple_of(STRIDE) {
-            self.checkpoints.push(at);
+        if ordinal.is_multiple_of(STRIDE) {
+            index.push(at, word);
         }
         self.previous[..word.len()].copy_from_slice(word);
         self.previous_len = word.len();
+        if ordinal + 1 == index.words && self.cursor.at != index.len {
+            return Err(LookupError::Index);
+        }
         self.validated += 1;
         Ok(())
     }
@@ -297,13 +276,15 @@ impl<I: ReadAt, D: ReadAt> StarDictOpen<I, D> {
     /// Call after `step` returns true to avoid further index work.
     pub fn finish(mut self) -> Result<StarDict<I, D>, LookupError> {
         self.step(usize::MAX)?;
-        let data_len = self.data.size().map_err(|_| LookupError::Io)?;
+        self.publish()
+    }
+
+    fn publish(self) -> Result<StarDict<I, D>, LookupError> {
         Ok(StarDict {
+            data: data::Definitions::open(self.data, self.metadata.html)?,
             index: self.index,
-            data: self.data,
-            index_len: self.cursor.length,
-            data_len,
-            checkpoints: self.checkpoints,
+            synonyms: self.synonyms,
+            metadata: self.metadata,
         })
     }
 }
@@ -317,7 +298,8 @@ fn buffer(len: usize) -> Result<Vec<u8>, LookupError> {
     Ok(bytes)
 }
 
-fn parse_ifo(bytes: &[u8], index_len: u64) -> Result<usize, LookupError> {
+fn parse_ifo(bytes: &[u8], index_len: u64) -> Result<Metadata, LookupError> {
+    let mut aliases = None;
     let mut lines = str::from_utf8(bytes)
         .map_err(|_| LookupError::Metadata)?
         .lines();
@@ -331,6 +313,7 @@ fn parse_ifo(bytes: &[u8], index_len: u64) -> Result<usize, LookupError> {
         let field = match key {
             "version" => &mut version,
             "wordcount" => &mut words,
+            "synwordcount" => &mut aliases,
             "idxfilesize" => &mut size,
             "sametypesequence" => &mut sequence,
             "idxoffsetbits" => &mut bits,
@@ -342,7 +325,7 @@ fn parse_ifo(bytes: &[u8], index_len: u64) -> Result<usize, LookupError> {
         }
     }
     if !matches!(version, Some("2.4.2" | "3.0.0"))
-        || sequence != Some("m")
+        || !matches!(sequence, Some("m" | "h"))
         || bits.is_some_and(|bits| bits != "32")
     {
         return Err(LookupError::Unsupported);
@@ -356,13 +339,22 @@ fn parse_ifo(bytes: &[u8], index_len: u64) -> Result<usize, LookupError> {
     let size: u64 = size
         .and_then(|n| n.parse().ok())
         .ok_or(LookupError::Metadata)?;
-    if words > MAX_WORDS as u64 || size > MAX_INDEX_BYTES {
+    let aliases = aliases
+        .unwrap_or("0")
+        .parse::<u64>()
+        .map_err(|_| LookupError::Metadata)?;
+    if words > MAX_WORDS as u64 || aliases > MAX_WORDS as u64 || size > MAX_INDEX_BYTES {
         return Err(LookupError::Limit);
     }
-    if size != index_len || words * 10 > size {
+    if size != index_len || words * 10 > size || (words == 0 && size != 0) {
         return Err(LookupError::Index);
     }
-    Ok(words as usize)
+    Ok(Metadata {
+        words: words as usize,
+        aliases: aliases as usize,
+        html: sequence == Some("h"),
+        crc: crc32fast::hash(bytes),
+    })
 }
 
 fn encode(chars: impl Iterator<Item = char>, buf: &mut [u8]) -> Option<&mut [u8]> {
@@ -407,7 +399,11 @@ impl IndexCursor {
         }
     }
 
-    fn next(&mut self, source: &impl ReadAt) -> Result<Option<Record<'_>>, LookupError> {
+    fn next(
+        &mut self,
+        source: &impl ReadAt,
+        alias: bool,
+    ) -> Result<Option<Record<'_>>, LookupError> {
         if self.at == self.length {
             return Ok(None);
         }
@@ -445,16 +441,15 @@ impl IndexCursor {
             return Err(LookupError::Index);
         }
         let word = str::from_utf8(&bytes[..nul]).map_err(|_| LookupError::Index)?;
-        let &numbers = bytes[nul + 1..]
-            .first_chunk::<8>()
-            .ok_or(LookupError::Index)?;
-        let [a, b, c, d, e, f, g, h] = numbers;
-        self.at += (nul + 9) as u32;
-        Ok(Some(Record {
-            word,
-            offset: u32::from_be_bytes([a, b, c, d]),
-            size: u32::from_be_bytes([e, f, g, h]),
-        }))
+        let numbers = &bytes[nul + 1..];
+        let offset = u32::from_be_bytes(*numbers.first_chunk().ok_or(LookupError::Index)?);
+        let size = if alias {
+            0
+        } else {
+            u32::from_be_bytes(*numbers[4..].first_chunk().ok_or(LookupError::Index)?)
+        };
+        self.at += (nul + if alias { 5 } else { 9 }) as u32;
+        Ok(Some(Record { word, offset, size }))
     }
 }
 
@@ -463,6 +458,7 @@ mod tests {
     use super::*;
     use alloc::{format, vec};
     use core::cell::Cell;
+    use data::MAX_DEFINITION_BYTES;
 
     fn ifo(words: usize, bytes: usize) -> String {
         format!(
@@ -545,12 +541,13 @@ mod tests {
                 Counted::new(b"ABCDEF"),
             )
             .unwrap();
-            dict.index.reads.set(0);
+            dict.index.source.reads.set(0);
+            dict.data.source.reads.set(0);
             let result = dict.lookup(variants[0]).unwrap().unwrap();
             assert_eq!(result.as_bytes(), &[b'A' + first as u8]);
             // This whole index fits in one read per sparse search.
-            assert_eq!(dict.index.reads.get(), first + 1);
-            assert_eq!(dict.data.reads.get(), 1);
+            assert_eq!(dict.index.source.reads.get(), first + 1);
+            assert_eq!(dict.data.source.reads.get(), 1);
         }
     }
 
@@ -577,12 +574,12 @@ mod tests {
             ("ÉCOLE’S", 6, false),
             ("missing", 1, false),
         ] {
-            dict.index.reads.set(0);
-            dict.data.reads.set(0);
+            dict.index.source.reads.set(0);
+            dict.data.source.reads.set(0);
             let result = dict.lookup(query).unwrap();
             assert_eq!(result.as_deref(), found.then_some("A"), "{query}");
-            assert_eq!(dict.index.reads.get(), probes, "{query}");
-            assert_eq!(dict.data.reads.get(), usize::from(found), "{query}");
+            assert_eq!(dict.index.source.reads.get(), probes, "{query}");
+            assert_eq!(dict.data.source.reads.get(), usize::from(found), "{query}");
         }
     }
 
@@ -602,18 +599,18 @@ mod tests {
             Some("B")
         );
         for suffix in ["aİ", "İa"] {
-            dict.index.reads.set(0);
+            dict.index.source.reads.set(0);
             assert_eq!(dict.lookup(&format!("{prefix}{suffix}")), Ok(None));
-            assert_eq!(dict.index.reads.get(), 1);
+            assert_eq!(dict.index.source.reads.get(), 1);
         }
         // The curly lowercase probe overflows, but the straight one fits.
         assert_eq!(
             dict.lookup(&format!("{shorter}İ’s")).unwrap().as_deref(),
             Some("C")
         );
-        dict.index.reads.set(0);
+        dict.index.source.reads.set(0);
         assert_eq!(dict.lookup(&format!("{shorter}İ’s!")), Ok(None));
-        assert_eq!(dict.index.reads.get(), 0);
+        assert_eq!(dict.index.source.reads.get(), 0);
     }
 
     #[test]
@@ -628,12 +625,13 @@ mod tests {
             Counted::new(b"A\xff"),
         )
         .unwrap();
-        dict.index.reads.set(0);
-        dict.index.fail_on = Some(2);
+        dict.index.source.reads.set(0);
+        dict.data.source.reads.set(0);
+        dict.index.source.fail_on = Some(2);
         assert_eq!(dict.lookup("Reader’s"), Err(LookupError::Io));
-        assert_eq!(dict.index.reads.get(), 2);
-        assert_eq!(dict.data.reads.get(), 0);
-        dict.data.fail_on = Some(1);
+        assert_eq!(dict.index.source.reads.get(), 2);
+        assert_eq!(dict.data.source.reads.get(), 0);
+        dict.data.source.fail_on = Some(1);
         assert_eq!(dict.lookup("Reader’s"), Err(LookupError::Io));
         assert_eq!(dict.lookup("Reader’s"), Err(LookupError::Definition));
         assert_eq!(dict.lookup("reader’s"), Err(LookupError::Definition));
@@ -655,16 +653,16 @@ mod tests {
                     .unwrap();
             let mut peak = 0;
             while job.remaining() > 0 {
-                let before = job.index.requested.get();
+                let before = job.index.source.requested.get();
                 let remaining = job.remaining();
                 assert_eq!(job.step(64), Ok(remaining <= 64));
                 assert_eq!(job.remaining(), remaining.saturating_sub(64));
-                peak = peak.max(job.index.requested.get() - before);
+                peak = peak.max(job.index.source.requested.get() - before);
             }
             // Each poll can consume at most 64 records plus one read ahead.
             assert!(peak <= 64 * entry.len() + READ_BUFFER);
-            assert_eq!(job.index.requested.get(), index.len());
-            assert!(!job.index.nonsequential.get());
+            assert_eq!(job.index.source.requested.get(), index.len());
+            assert!(!job.index.source.nonsequential.get());
             let dict = job.finish().unwrap();
             assert_eq!(dict.lookup(&word).unwrap().as_deref(), Some("A"));
         }
@@ -686,21 +684,24 @@ mod tests {
                 .unwrap();
         assert_eq!(job.remaining(), 200);
         assert_eq!(job.step(0), Ok(false));
-        assert_eq!(job.index.reads.get(), 0);
+        assert_eq!(job.index.source.reads.get(), 0);
 
         for quota in [1, 63, 0, 1, 5, 93, usize::MAX] {
             let before = job.remaining();
-            let reads = job.index.reads.get();
+            let reads = job.index.source.reads.get();
             let expected = before.saturating_sub(quota);
             assert_eq!(job.step(quota), Ok(expected == 0));
             assert_eq!(job.remaining(), expected);
-            assert!(job.index.reads.get() - reads <= before - expected);
+            assert!(job.index.source.reads.get() - reads <= before - expected);
         }
         assert_eq!(job.step(0), Ok(true));
         assert_eq!(job.step(1), Ok(true));
         let resumed = job.finish().unwrap();
-        assert_eq!(direct.index.reads.get(), resumed.index.reads.get());
-        assert_eq!(direct.checkpoints, resumed.checkpoints);
+        assert_eq!(
+            direct.index.source.reads.get(),
+            resumed.index.source.reads.get()
+        );
+        assert_eq!(direct.index.offsets, resumed.index.offsets);
         for word in [
             "café000", "Café063", "café064", "café128", "café199", "café200",
         ] {
@@ -730,7 +731,7 @@ mod tests {
             Some(LookupError::Limit)
         );
         let job = open(padded.clone(), MAX_IFO_BYTES).unwrap();
-        assert_eq!(job.index.reads.get(), 0);
+        assert_eq!(job.index.source.reads.get(), 0);
         assert_eq!(job.remaining(), 4096);
         padded.push(b'\n');
         assert_eq!(open(padded, usize::MAX).err(), Some(LookupError::Limit));
@@ -839,7 +840,7 @@ mod tests {
         let meta = ifo(0, 0);
         let mut job = StarDict::begin_open(meta.as_bytes(), &[][..], &[][..], meta.len()).unwrap();
         assert_eq!(job.step(0), Ok(true));
-        assert_eq!(job.checkpoints.capacity(), 0);
+        assert_eq!(job.index.offsets.capacity(), 0);
         assert_eq!(job.finish().unwrap().lookup("sea"), Ok(None));
     }
 
@@ -859,9 +860,9 @@ mod tests {
         for i in 0..192 {
             let word = format!("word{i:03}");
             let expected = (i != 64).then(|| String::from("A"));
-            dict.index.reads.set(0);
+            dict.index.source.reads.set(0);
             assert_eq!(dict.lookup(&word), Ok(expected), "{word}");
-            assert!(dict.index.reads.get() <= 6);
+            assert!(dict.index.source.reads.get() <= 6);
         }
         assert_eq!(dict.lookup(&max_word).unwrap().as_deref(), Some("A"));
         assert_eq!(dict.lookup(&format!("{max_word}z")), Ok(None));
@@ -876,7 +877,7 @@ mod tests {
         let meta = ifo(1, index.len());
         for (meta, actual, error) in [
             (
-                meta.replace("=m", "=h"),
+                meta.replace("=m", "=x"),
                 index.as_slice(),
                 LookupError::Unsupported,
             ),
@@ -950,10 +951,10 @@ mod tests {
         for word in ["bad", "blank", "empty", "nul", "overflow"] {
             assert_eq!(dict.lookup(word), Err(LookupError::Definition));
         }
-        let previous = dict.data.reads.get();
+        let previous = dict.data.source.reads.get();
         assert_eq!(dict.lookup("limit"), Err(LookupError::Limit));
         assert_eq!(dict.lookup("unlisted"), Ok(None));
-        assert_eq!(dict.data.reads.get(), previous);
+        assert_eq!(dict.data.source.reads.get(), previous);
         assert_eq!(dict.lookup("apple").unwrap().as_deref(), Some("B"));
     }
 }
