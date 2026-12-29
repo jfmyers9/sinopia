@@ -42,7 +42,8 @@ pub fn open(
         .map_err(native)?;
     let proxy = events.create_proxy();
     let scripted = demo.is_some();
-    let (controls, worker) = worker::start(
+    let (controls, worker) = worker::start_with_idle(
+        device == Device::X4Daily && !scripted,
         move |event| proxy.send_event(event).is_ok(),
         move |display, keys| {
             if let Some(commands) = demo {

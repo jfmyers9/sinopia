@@ -339,6 +339,11 @@ impl<'a> ReaderScreen<'a> {
         self.reader.set_justified(enabled);
     }
 
+    /// One cancellable background step. The visible page and anchor stay put.
+    pub fn index_chapter_idle(&mut self) -> Result<bool, crate::EpubError> {
+        self.reader.index_chapter_idle()
+    }
+
     /// Index at most the first `limit` pages of a streamed chapter for
     /// this layout. Redrawing a page must not extend that budget.
     pub fn index_chapter(&mut self, limit: usize) -> Option<usize> {

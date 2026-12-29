@@ -12,6 +12,7 @@ fn input(key: Key) -> Event {
         Key::Touch(gesture) => return Event::Touch(gesture),
         Key::Drag(..)
         | Key::Home
+        | Key::Idle
         | Key::HoldHome
         | Key::Power
         | Key::Text(_)

@@ -139,7 +139,10 @@ impl Panel {
                 screen.center(139, 34, &format!("{percent}% of book"))?;
                 let pages = match p.chapter_pages {
                     Some(total) => format!("Page {} of {total}", p.page),
-                    None => format!("Page {}", p.page),
+                    None => match reader.estimated_chapter_percent() {
+                        Some(pct) => format!("Page {} · ~{pct}% of chapter", p.page),
+                        None => format!("Page {}", p.page),
+                    },
                 };
                 screen.center(
                     181,

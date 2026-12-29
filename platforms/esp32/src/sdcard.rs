@@ -302,6 +302,10 @@ impl<'a> Session<'a> {
         render_screen_with_footer(&mut self.screen, frame, self.reading_footer, self.battery)
     }
 
+    pub(crate) fn index_chapter_idle(&mut self) -> bool {
+        self.reading_footer && self.screen.index_chapter_idle().unwrap_or(false)
+    }
+
     pub(crate) fn shows_footer(&self) -> bool {
         self.reading_footer
     }
@@ -311,7 +315,7 @@ impl<'a> Session<'a> {
         frame: &mut Frame,
     ) -> core::result::Result<(), sinopia_core::TextError> {
         if self.reading_footer && !self.screen.menu_open() {
-            crate::x4::daily::footer::draw(frame, self.screen.reader().progress(), self.battery)?;
+            crate::x4::daily::footer::draw(frame, self.screen.reader(), self.battery)?;
         }
         Ok(())
     }
@@ -982,13 +986,22 @@ pub(super) fn render_screen_with_footer(
     battery: Option<(u8, bool)>,
 ) -> core::result::Result<(), sinopia_core::TextError> {
     if reading_footer && !screen.menu_open() {
-        let _ = screen.index_chapter(crate::x4::daily::footer::CHAPTER_PAGE_LIMIT);
+        // Avoid decoding tens of pages on the input path for large items.
+        // Keep instant totals for small chapters and let idle ticks finish the rest.
+        let r = screen.reader();
+        if !r
+            .publication()
+            .zip(r.chapter_index())
+            .is_some_and(|(book, i)| book.spine()[i].expanded() > 32 * 1024)
+        {
+            let _ = screen.index_chapter(crate::x4::daily::footer::CHAPTER_PAGE_LIMIT);
+        }
     }
     render_screen(screen, frame)?;
     if !screen.menu_open() {
         screen.reader().underline_links(frame);
         if reading_footer {
-            crate::x4::daily::footer::draw(frame, screen.reader().progress(), battery)?;
+            crate::x4::daily::footer::draw(frame, screen.reader(), battery)?;
         }
     }
     Ok(())

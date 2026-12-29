@@ -146,6 +146,10 @@ pub(super) struct Pages {
     index: Index,
     window: Option<Window>,
     first_end: usize,
+    // An optional idle scan must never evict the live decoder. Its results
+    // go into the same bounded sparse index used by forward navigation.
+    idle: Option<Window>,
+    idle_failed: bool,
 }
 
 impl Pages {
@@ -155,6 +159,8 @@ impl Pages {
             title: window.section.title().into(),
             window: Some(window),
             first_end: 0,
+            idle: None,
+            idle_failed: false,
             index: Index::default(),
             visible: Page::default(),
         };
@@ -164,6 +170,8 @@ impl Pages {
 
     pub(super) fn relayout(&mut self, book: &Publication<'_>, metrics: &Metrics<'_>) -> Result<()> {
         // At startup the first window is already live. Do not restart its decoder.
+        self.idle = None;
+        self.idle_failed = false;
         self.index = Index::default();
         self.visible = Page::default();
         self.first_end = self.measure(book, metrics, 0, 0, true)?;
@@ -313,6 +321,9 @@ impl Pages {
         let end = Self::layout(&mut w, book, metrics, start, show.then_some(&mut snapshot))?;
         if page == self.index.count {
             self.index.append(end, w.done() && end == w.end());
+            if self.index.complete {
+                self.idle = None;
+            }
             if page > 0 && (self.index.complete || self.index.count.is_multiple_of(16)) {
                 self.index.save(book, self.chapter, metrics, self.first_end);
             }
@@ -339,6 +350,43 @@ impl Pages {
         }
         self.window = Some(w);
         Ok(end)
+    }
+
+    // At most one layout attempt and one 4 KiB decoder step. A normal
+    // turn can overtake the scan between ticks. Skip already indexed
+    // text, keeping only paragraph context, even on markup-only blocks.
+    pub fn idle_step(&mut self, book: &Publication<'_>, metrics: &Metrics<'_>) -> Result<bool> {
+        if self.index.complete || self.idle_failed {
+            return Ok(false);
+        }
+        self.idle_failed = true;
+        let start = self.index.end;
+        let mut w = match self.idle.take() {
+            Some(w) => w,
+            None => {
+                #[cfg(feature = "illustrations")]
+                if book.illustrations {
+                    // Illustrated windows can require synchronous setup.
+                    return Ok(false);
+                }
+                book.search_window(self.chapter)?
+            }
+        };
+        if w.end() >= start
+            && let Some(end) = Self::layout_ready(&w, metrics, start, None)?
+        {
+            self.index.append(end, w.done() && end == w.end());
+        } else {
+            if w.done() {
+                return Err(EpubError::Archive);
+            }
+            w.scan_step(book, start.saturating_sub(3))?;
+        }
+        if !self.index.complete {
+            self.idle = Some(w);
+        }
+        self.idle_failed = false;
+        Ok(!self.index.complete)
     }
 
     pub fn index_more(

@@ -158,6 +158,11 @@ impl Poller {
         self.state.lock().unwrap().timer.set_interval(minutes);
     }
 
+    #[cfg(not(test))]
+    pub(super) fn held(&self) -> bool {
+        self.state.lock().unwrap().held
+    }
+
     pub(super) fn activity(&self) {
         self.state
             .lock()

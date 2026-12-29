@@ -359,6 +359,12 @@ impl<'a> Reader<'a> {
         matches!(self.overlay.as_ref().map(|o| &o.view), Some(View::Usb(panel)) if panel.active())
     }
 
+    /// Run only between input polls. Never present solely to update a total.
+    /// A later page render or an explicit progress request uses the result.
+    pub fn idle_chapter(&mut self) -> bool {
+        self.reading() && !self.loading() && self.app.session.index_chapter_idle()
+    }
+
     pub fn loading(&self) -> bool {
         if self
             .overlay

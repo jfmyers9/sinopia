@@ -433,11 +433,17 @@ Next to select each endpoint. Filter the list by type and open an entry
 to jump or remove it. The two types share 32 local slots per book.
 
 **Reading footer.** Tap the footer for book progress, chapter shortcuts
-and Contents. The left number counts pages in this chapter at the
-current text size. For longer chapters, `p. N` shows the page until the
-total is known. The line and center percentage estimate how far the end
-of the page is through the book, weighted by chapter size. They do not
-determine the saved passage or sync position. The battery appears on the
+and Contents. The left count (`13 / 81`) shows the page and chapter total
+at the current text size. While the reader counts a long chapter between
+inputs, `p. 13 · ~15%` gives an estimate within that chapter. The exact
+count appears on the next redraw without an extra e-ink refresh.
+
+Short ticks on the progress line mark chapter boundaries. Two taller
+ticks bracket the current chapter. Chapters follow EPUB spine files,
+so several headings in one file share a range. Nearby ticks can merge.
+The line and center percentage estimate how far the end of the page is
+through the book, weighted by chapter size. They do not determine the
+saved passage or sync position. The battery appears on the
 right when the gauge is available. It updates on startup, when you open
 light settings and every eight turns.
 

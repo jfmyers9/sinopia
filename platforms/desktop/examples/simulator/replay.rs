@@ -60,6 +60,7 @@ pub fn parse(script: &str) -> io::Result<Vec<Key>> {
             "menu" => Key::Menu,
             "home" => Key::Home,
             "hold-home" => Key::HoldHome,
+            "idle" => Key::Idle,
             "power" => Key::Power,
             "sleep" => Key::Sleep,
             "wake" => Key::Wake,
@@ -182,11 +183,14 @@ pub fn drive(
 ) -> io::Result<()> {
     let (width, height) = device.dimensions();
     if device != Device::X4Daily
-        && keys
-            .iter()
-            .any(|k| matches!(k, Key::Home | Key::HoldHome | Key::Power | Key::Drag(..)))
+        && keys.iter().any(|k| {
+            matches!(
+                k,
+                Key::Idle | Key::Home | Key::HoldHome | Key::Power | Key::Drag(..)
+            )
+        })
     {
-        return Err(invalid("Home, Power and drag require x4-daily"));
+        return Err(invalid("Home, Power, idle and drag require x4-daily"));
     }
     if !matches!(device, Device::X4Pro | Device::X4Daily)
         && keys.iter().any(|k| matches!(k, Key::Sleep | Key::Wake))

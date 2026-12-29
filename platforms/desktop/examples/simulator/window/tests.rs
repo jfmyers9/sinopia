@@ -458,3 +458,33 @@ fn daily_has_dedicated_home_and_power() {
         assert_eq!(keyboard(Device::X4Pro, &key, false), None);
     }
 }
+
+#[test]
+fn idle_ticks_preserve_an_in_progress_contact_ticket() {
+    let (tx, rx) = mpsc::channel();
+    let (controls, thread) = worker::start_with_idle(
+        true,
+        |_| true,
+        move |_, keys| {
+            for _ in 0..2 {
+                assert_eq!(keys.next(), Some(Key::Idle));
+                tx.send(()).unwrap();
+            }
+            loop {
+                match keys.next() {
+                    Some(Key::Idle) => continue,
+                    Some(Key::Select) => break,
+                    other => panic!("Unexpected key {other:?}"),
+                }
+            }
+            Ok(())
+        },
+    )
+    .unwrap();
+    rx.recv_timeout(Duration::from_secs(3)).unwrap();
+    let ticket = controls.ticket().unwrap();
+    rx.recv_timeout(Duration::from_secs(3)).unwrap();
+    assert_eq!(controls.ticket(), Some(ticket));
+    controls.press(Key::Select, false).unwrap();
+    thread.join().unwrap().unwrap();
+}

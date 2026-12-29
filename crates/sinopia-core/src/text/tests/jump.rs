@@ -229,5 +229,77 @@ fn late_archive_failure_leaves_the_current_page_usable() {
         assert_eq!(scan.position(), None);
         assert_eq!(before, (book.position(), book.indexed_pages()));
     }
+    while let Ok(more) = book.index_chapter_idle() {
+        assert!(more);
+    }
+    assert!(!book.index_chapter_idle().unwrap());
+    assert_eq!(book.progress().chapter_pages, None);
+    assert_eq!(book.position(), before.0);
     assert!(book.try_turn(Input::Next).unwrap());
+}
+
+#[test]
+fn chapter_ticks_preserve_navigation_bound_work_and_reset_on_reflow() {
+    let bytes = epub_bytes(&format!(
+        "<p>{}</p><script>{}</script><p>{}</p>",
+        "Sea and sky. ".repeat(1000),
+        "x".repeat(32000),
+        "Tide chart. ".repeat(1200)
+    ));
+    let (read, cache) = (Cell::new(0), Cell::new(0));
+    let publication = Publication::with_limits(SourceProbe(&bytes, &read), EpubLimits::embedded())
+        .unwrap()
+        .with_cache(CacheProbe(&cache));
+    let mut r = TextReader::from_publication(
+        Rc::new(publication),
+        0,
+        FONT,
+        &frame(240, 320),
+        TextStyle::new(20),
+    )
+    .unwrap();
+    read.set(0);
+    cache.set(0);
+    let mut marks = Vec::new();
+    r.chapter_boundaries(|i, x| marks.push((i, x)));
+    assert_eq!(marks, [(0, 0), (1, 1000)]);
+    assert!(r.estimated_chapter_percent().is_some());
+    assert_eq!(read.get(), 0);
+    let mut steps = 0;
+    loop {
+        let before = r.position();
+        let indexed = r.indexed_pages();
+        read.set(0);
+        cache.set(0);
+        let more = r.index_chapter_idle().unwrap();
+        assert_eq!(r.position(), before);
+        assert!(read.get() <= 4096 && r.indexed_pages() <= indexed + 1);
+        assert_eq!(cache.get(), 0);
+        steps += 1;
+        assert!(steps < 2000);
+        if !more {
+            break;
+        }
+        if steps == 3 || steps == 20 {
+            assert!(r.try_turn(Input::Next).unwrap());
+        }
+    }
+    let total = r.progress().chapter_pages.unwrap();
+    assert!(total > 64);
+    assert_eq!(r.estimated_chapter_percent(), None);
+    let mut reference = TextReader::from_publication(
+        Rc::new(Publication::open(bytes.as_slice()).unwrap()),
+        0,
+        FONT,
+        &frame(240, 320),
+        TextStyle::new(20),
+    )
+    .unwrap();
+    assert_eq!(reference.index_more(2000), Some(total));
+    let anchor = r.position();
+    assert!(r.try_restyle(FONT, TextStyle::new(26)).unwrap());
+    assert_eq!(r.progress().chapter_pages, None);
+    assert!(r.page_range().contains(&(anchor.byte_offset as usize)));
+    while r.index_chapter_idle().unwrap() {}
+    assert!(r.progress().chapter_pages.unwrap() > total);
 }

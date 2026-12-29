@@ -1354,6 +1354,60 @@ impl<'a> TextReader<'a> {
         true
     }
 
+    /// Chapter boundaries in the same 0..=1000 coordinates as book progress.
+    /// Visits chapter starts and the final end in order, without allocation
+    /// or archive I/O. Adjacent short chapters can share a coordinate.
+    pub fn chapter_boundaries(&self, mut visit: impl FnMut(usize, u16)) {
+        match &self.source {
+            Source::Stream(book, _) => {
+                let spine = book.spine();
+                let total: u128 = spine.iter().map(|item| u128::from(item.expanded())).sum();
+                if total == 0 {
+                    return;
+                }
+                let mut before = 0u128;
+                for (i, item) in spine.iter().enumerate() {
+                    visit(i, (before * 1000 / total) as u16);
+                    before += u128::from(item.expanded());
+                }
+                visit(spine.len(), 1000);
+            }
+            Source::Epub(book) if !book.text().is_empty() => {
+                for (i, ch) in book.chapters().iter().enumerate() {
+                    visit(
+                        i,
+                        (ch.start as u128 * 1000 / book.text().len() as u128) as u16,
+                    );
+                }
+                visit(book.chapters().len(), 1000);
+            }
+            _ => {}
+        }
+    }
+
+    /// Estimated chapter percentage for an incomplete streamed page index.
+    /// Raw XHTML includes markup. Never claim completion from a byte estimate.
+    pub fn estimated_chapter_percent(&self) -> Option<u8> {
+        let Source::Stream(book, pages) = &self.source else {
+            return None;
+        };
+        let bytes = u128::from(book.spine()[pages.chapter].expanded());
+        if bytes == 0 || pages.total_pages().is_some() {
+            return None;
+        }
+        Some(((pages.visible.range.end as u128 * 100 + bytes / 2) / bytes).clamp(1, 99) as u8)
+    }
+
+    /// Advance only the active streamed chapter, without moving the visible
+    /// page, writing cache files or presenting a frame. True requests another
+    /// idle tick. On error the optional scan stops until reflow or chapter exit.
+    pub fn index_chapter_idle(&mut self) -> Result<bool, EpubError> {
+        match &mut self.source {
+            Source::Stream(book, pages) => pages.idle_step(book, &self.metrics),
+            _ => Ok(false),
+        }
+    }
+
     /// Chapter page count and whole-book progress without extra I/O.
     /// Streamed EPUBs weight chapters by their uncompressed spine byte sizes.
     pub fn progress(&self) -> ReadingProgress {

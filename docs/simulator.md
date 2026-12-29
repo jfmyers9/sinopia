@@ -57,6 +57,24 @@ Try **Quiet page** in **Reading defaults** or **Text & layout** to hide
 the footer while keeping the same lines on the page. To reverse the
 left and right edge taps, use **Home → Settings → Device & USB → Tap zones**.
 
+In **Book page**, tall marks bracket the current chapter on the book
+progress line. The left label counts pages within that chapter. For a long
+chapter it can show an approximate percentage until the count is ready.
+In the X4 daily window, counting starts after 500 ms without input and
+continues in small steps at 50 ms intervals. In a scripted `x4-daily`
+replay, each `idle` advances one step without producing a frame. Turn a
+page or tap the footer to see the updated total.
+
+To benchmark the daily reader with synthetic 15- and 81-page chapters, run
+`cargo test --locked --release -p sinopia-esp32 --features catalog --test x4_chapter_progress -- --ignored --nocapture`.
+Each `BENCH` row gives paragraph repetitions, trial (0 warms up), book open
+and chapter entry in microseconds, peak requested Rust heap bytes, combined
+idle work in microseconds, page count and twelve turn times in microseconds.
+`SCAN` gives repetitions, trial, idle calls, slowest call in microseconds
+and additional peak heap bytes. This uses host files and a frame checksum.
+It excludes scheduling delays, physical card and panel latency, and device
+memory outside the measured Rust allocations.
+
 Try **Home → Settings → Reading defaults → Advanced layout**. Change
 **Para gap** and apply. At 0 px, paragraphs follow the normal line spacing.
 At 8 px, both the book and its footnotes add eight pixels between paragraphs.

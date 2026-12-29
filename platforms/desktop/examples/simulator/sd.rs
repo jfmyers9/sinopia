@@ -27,6 +27,7 @@ fn button(key: Key) -> Button {
     match key {
         Key::Touch(_) | Key::Drag(..) => unreachable!("route gestures before buttons"),
         Key::Home
+        | Key::Idle
         | Key::HoldHome
         | Key::Power
         | Key::Text(_)
