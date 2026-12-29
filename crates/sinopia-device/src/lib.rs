@@ -32,7 +32,7 @@ pub struct Tools {
 }
 
 impl Tools {
-    /// Count the same four StarDict metadata slots used by lookup. This
+    /// Count discovered StarDict slots, including named folders. This
     /// does not open the dictionary data or start validating an index.
     pub fn dictionary_count(&self) -> std::io::Result<usize> {
         use sinopia_core::dictionary::SlotSelection;
@@ -335,9 +335,12 @@ impl Tools {
                     self.overlay.selected_word(reader),
                     frame,
                     font,
-                    &self.tracker.totals(),
-                    self.tracker.activity(),
-                    self.tracker.saved(),
+                    (
+                        &self.tracker.totals(),
+                        self.tracker.activity(),
+                        self.tracker.saved(),
+                    ),
+                    &self.lexicon,
                 )?;
                 Ok(true)
             }

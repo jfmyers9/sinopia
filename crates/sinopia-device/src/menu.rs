@@ -141,9 +141,8 @@ impl Panel {
         held_word: Option<&str>,
         frame: &mut Frame,
         font: &[u8],
-        totals: &Totals,
-        activity: Activity,
-        saved: bool,
+        (totals, activity, saved): (&Totals, Activity, bool),
+        lexicon: &Lexicon,
     ) -> Result<(), TextError> {
         match self {
             Self::Menu(i, items) => draw_list(frame, font, "Reading tools", items.labels(), i),
@@ -159,13 +158,7 @@ impl Panel {
                 rows.extend(summary.lines());
                 draw_list(frame, font, title, &rows, rows.len() - 1)
             }
-            Self::Choose(picker) => {
-                let labels = [
-                    "Dictionary 1",
-                    "Dictionary 2",
-                    "Dictionary 3",
-                    "Dictionary 4",
-                ];
+            Self::Choose(picker) => lexicon.labels(|labels| {
                 let mut rows = [""; SlotSelection::CAPACITY];
                 for (row, &slot) in rows.iter_mut().zip(picker.slots()) {
                     *row = labels[usize::from(slot)];
@@ -177,7 +170,7 @@ impl Panel {
                     &rows[..picker.slots().len()],
                     picker.focus(),
                 )
-            }
+            }),
             // Validation is indeterminate. Back is handled by Tools, and
             // another Select must not accidentally cancel the lookup.
             Self::Loading(_) => {
@@ -432,11 +425,23 @@ mod tests {
             Loading(Load::Slot(0)),
         ] {
             assert_eq!(
-                state.draw(None, &mut small, FONT, &sample(), activity, true),
+                state.draw(
+                    None,
+                    &mut small,
+                    FONT,
+                    (&sample(), activity, true),
+                    &Lexicon::new(None)
+                ),
                 Err(TextError::PageTooSmall)
             );
             assert_eq!(
-                state.draw(None, &mut panel, &[], &sample(), activity, true),
+                state.draw(
+                    None,
+                    &mut panel,
+                    &[],
+                    (&sample(), activity, true),
+                    &Lexicon::new(None)
+                ),
                 Err(TextError::InvalidFont)
             );
         }
@@ -635,7 +640,13 @@ mod tests {
                     };
                     reader.render(&mut frame);
                     panel
-                        .draw(None, &mut frame, FONT, &totals, activity, saved)
+                        .draw(
+                            None,
+                            &mut frame,
+                            FONT,
+                            (&totals, activity, saved),
+                            &Lexicon::new(None),
+                        )
                         .unwrap();
                     check_rows(&frame, count, focus);
                     assert_eq!(frame.pixels().as_ptr(), pixels);

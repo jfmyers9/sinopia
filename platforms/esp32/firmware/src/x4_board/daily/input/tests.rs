@@ -329,3 +329,17 @@ fn other_input_breaks_the_home_pair_and_passes_through() {
         assert_eq!(home.sample(start + HomeTap::WINDOW, None), None);
     }
 }
+
+#[test]
+fn indexing_skips_per_batch_waits_and_returns_to_normal_polling_on_cancel() {
+    let mut pacer = IndexPacer::default();
+    assert!(pacer.should_sleep(false));
+    for _ in 0..3 {
+        assert!((0..31).all(|_| !pacer.should_sleep(true)));
+        assert!(pacer.should_sleep(true));
+    }
+    assert!(!pacer.should_sleep(true));
+    assert!(pacer.should_sleep(false));
+    assert!(pacer.should_sleep(false));
+    assert!(!pacer.should_sleep(true));
+}

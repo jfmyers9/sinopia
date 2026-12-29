@@ -991,9 +991,18 @@ card's `/Sinopia` directory for a card book. It saves per-book totals in
 
 ### Offline dictionaries on microSD
 
-Power off before removing the card. On a computer, copy each matching
-StarDict set to an empty slot in `/Sinopia`. Give all three files the
-same base name. For example, two sets use these files.
+On X4 Pro, open [USB Drive](../../docs/usb.md#usb-drive). For a card
+reader, power off before removing the card. Copy a StarDict folder such
+as `GCIDE` to `/Sinopia/Dictionaries/`. Inside that folder, keep the
+matching `.ifo`, `.idx`, `.dict` or `.dict.dz`, and optional `.syn` files.
+Unpack the outer archive first. The reader supports StarDict 2.4.2 and
+3.0.0 with 32-bit offsets, plain text or HTML and DictZip compression.
+
+The reader discovers files directly in `Dictionaries` and one directory
+below. It checks at most 128 entries total and up to eight subfolders,
+skipping hidden names. Four sets fit. Existing numbered sets keep their
+slots, and named sets fill the remaining positions in path order.
+For example, the older layout with two sets still works.
 
 ```text
 /Sinopia/dictionary.ifo    /Sinopia/dictionary.idx    /Sinopia/dictionary.dict
@@ -1006,11 +1015,9 @@ the repository root with a fresh output directory. Copy the six files
 into empty slots as shown above. Open *The Tide Clock* from the card and
 compare **Harbour** in **Dictionary 1** and **Dictionary 2**.
 
-The remaining slots are `dictionary3` and `dictionary4`. Use uncompressed
-StarDict 2.4.2 or 3.0.0 with 32-bit offsets and plain UTF-8 definitions
-(`sametypesequence=m`). Eject the card safely, insert it with power off
-and open a book from the card. The bundled sample has no dictionary
-storage. Lookups stay local.
+Eject the drive safely and open a book from the card. On X4 Pro, hold
+a word and tap **Define**. Lookups stay local. For button navigation
+on Waveshare, follow these steps.
 
 1. Hold Up and Down together, release both, then press Down once and
    tap Middle for **Dictionary**. A single installed set opens directly.
@@ -1022,14 +1029,24 @@ storage. Lookups stay local.
    next word and tap Middle for a second lookup. Hold Middle to close
    from either the selection or the definition and resume reading.
 
-Only the selected index and data files stay open alongside the EPUB.
-The [device limits](../../docs/architecture.md#shared-filesystem-reading-tools)
-are 8 KiB of metadata, 250,000 records in an 8 MiB index, 2 GiB minus
-one byte of data and 8 KiB per definition. The firmware checks input
-between batches of at most 64 records. Intermediate batches cause no
-panel refresh. Closing releases the dictionary and its sparse index.
-The reader reuses the same 48,000-byte frame. Check the `tools` memory
-readings on hardware for actual stack and heap use.
+The first lookup validates up to 64 records per step. Intermediate
+steps cause no redraw. Each index allows 250,000 records in 8 MiB.
+Definitions are limited to 128 KiB before formatting. Dismissal closes
+all dictionary files and can retain one set of sparse checkpoints.
+For multi-step sets, the reader also tries to save up to 64 KiB plus
+a header in `/Sinopia/word-index-N.bin`. A failed cache write leaves
+lookup available. The cache uses file stamps and samples from each
+index. On FAT, if you replace files while preserving their names, sizes
+and timestamps, remove the matching cache file before ejecting.
+
+To benchmark a local GCIDE installation on the host, set
+`SINOPIA_GCIDE` to the absolute path of the folder containing
+`stardict.ifo`, `stardict.idx`, `stardict.dict.dz` and `stardict.syn`.
+Run `cargo test --locked --release -p sinopia-esp32 --features catalog --test x4_dictionary bench::gcide -- --ignored --nocapture`.
+The test copies these files to a disposable card and times page turns
+and Define through frame presentation. Heap measurements start before
+selection. They exclude earlier allocations, stack and OS buffers. Host
+timings exclude hardware scheduling, physical SD and panel refresh.
 
 To verify, turn once and note the `TURN` checksum. Open Statistics, return
 to reading, then try Dictionary and return again. Each `TOOLS Closed`
