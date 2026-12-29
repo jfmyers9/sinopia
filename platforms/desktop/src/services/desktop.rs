@@ -20,7 +20,9 @@ pub(super) struct Layout {
 
 impl ServicesPanel {
     pub(super) fn click(&mut self, x: u16, y: u16, config: &mut SessionConfig) -> Effect {
-        let layout = self.layout.get_mut().as_mut().unwrap();
+        let Some(layout) = self.layout.get_mut().as_mut() else {
+            return Effect::None;
+        };
         if layout.screen != std::mem::discriminant(&self.screen) {
             return Effect::None;
         }
@@ -29,15 +31,20 @@ impl ServicesPanel {
         let Some(&(_, hit)) = layout.hits.iter().find(|(r, _)| r.contains(x, y)) else {
             return Effect::None;
         };
-        // Consume the painted targets until the host presents the next screen.
-        layout.hits.clear();
-        match hit {
+        let effect = match hit {
             Hit::Command(key) => self.command(key, config),
             Hit::Row(index) => {
                 self.set_focus(index);
                 self.activate(index, config)
             }
+        };
+        // A no-op does not schedule a repaint. Its controls remain active.
+        if effect != Effect::None
+            && let Some(layout) = self.layout.get_mut()
+        {
+            layout.hits.clear();
         }
+        effect
     }
 
     pub(crate) fn paint(

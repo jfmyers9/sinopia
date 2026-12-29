@@ -656,7 +656,12 @@ fn statistics_chart_and_session_tabs_leave_the_reader_and_library_in_place() {
         assert_eq!(app.touch(tap(668, 325), &frame), Change::Redraw);
         assert_eq!(render(&app, &frame), original);
     }
-    assert_eq!(app.touch(tap(994, 42), &frame), Change::Closed);
+    // A declined resize keeps the old frame, but the dashboard covers
+    // the full window. The back button is beyond the old right edge.
+    assert_eq!(
+        crate::window::window_click(&mut app, &frame, (1460, 780), 1300, 42),
+        Change::Closed
+    );
     assert_eq!(app.catalog.selected().unwrap().locations, selected);
 }
 

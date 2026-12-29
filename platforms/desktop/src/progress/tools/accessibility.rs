@@ -112,6 +112,8 @@ impl Tools {
                 if count > 0 {
                     page.button("Edit selected note", Ax::Notebook);
                     page.button("Remove selected passage", Ax::Reader(Action::Remove));
+                }
+                if !self.marks.entries().is_empty() {
                     page.button("Export saved passages", Ax::Export);
                 }
                 page

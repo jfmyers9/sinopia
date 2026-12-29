@@ -817,13 +817,17 @@ impl<'a, F: FnMut(&Path, &Frame, u16, Option<BookId>) -> Result<Opened<'a>>> Win
             && let Some(overview) = &self.overview
         {
             overview.paint(pixels, width, self.shelf.scale, paper, ink);
-            return InputSpace::Page;
+            return if overview.dashboard.visible() {
+                InputSpace::window(pixels, width)
+            } else {
+                InputSpace::Page
+            };
         }
         if self.shelf.enabled
             && let Some(panel) = &self.notebook
         {
             panel.draw(pixels, width, self.shelf.scale, paper, ink);
-            return InputSpace::Page;
+            return InputSpace::window(pixels, width);
         }
         if self.shelf.enabled
             && self.reader.is_none()
@@ -839,6 +843,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16, Option<BookId>) -> Result<Opened<'a>>> Win
                 ink,
                 self.pending_books(),
             );
+            return InputSpace::window(pixels, width);
         }
         InputSpace::Page
     }

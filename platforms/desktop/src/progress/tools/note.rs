@@ -89,6 +89,7 @@ impl<S: crate::progress::DesktopStore<Error: Display>, F: EventSink> ReadingView
             Err(message) => return self.feedback(message),
         };
         self.tools.message = None;
+        self.tools.layout.set(None);
         self.tools.note = Some(Draft::new(index, row));
         if from_list {
             Change::Redraw

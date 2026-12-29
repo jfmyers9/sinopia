@@ -1919,6 +1919,15 @@ mod tests {
     }
 
     #[test]
+    fn picker_tracks_the_word_in_letterboxed_and_scaled_views() {
+        let frame = Frame::new(800, 480, 800 * 480).unwrap();
+        let view = blit(&frame, &mut vec![0; 800 * 700], 800, 700);
+        assert_eq!(view.window_y(450), 560);
+        let scaled = blit(&frame, &mut vec![0; 400 * 350], 400, 350);
+        assert_eq!(scaled.window_y(450), 280);
+    }
+
+    #[test]
     fn mouse_and_touch_emit_one_release_gesture_and_cancel_on_exit() {
         use Source::*;
         use TouchPhase::*;
