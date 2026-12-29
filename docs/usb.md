@@ -17,7 +17,7 @@ any request to initialize, erase or format the card.
 | --- | --- |
 | `/Books/` | DRM-free EPUBs |
 | `/Sinopia/Fonts/` | Standalone TrueType fonts |
-| `/Sinopia/` | [Compatible StarDict files](dictionaries.md#install-on-a-device) named `dictionary.dict`, `dictionary.idx` and `dictionary.ifo`. Use an empty slot and copy the `.ifo` last. |
+| `/Sinopia/Dictionaries/GCIDE/` | [Extracted StarDict files](dictionaries.md#install-on-a-device) with one matching stem. Keep `.dict.dz` compressed. Copy the `.ifo` last. |
 
 Wait for the copy to finish and **eject the volume in Finder** before
 unplugging. Sinopia restarts after the computer sends the eject command.

@@ -2,9 +2,44 @@
 
 ## Round 45 · Dictionaries
 
-Work started from `f8c9574a`. Test the original extracted GCIDE package,
-a plain dictionary, source changes, long entries and aliases across the
-shared lookup engine and platform adapters. See the [round plan](roadmap.md#round-45--full-featured-high-performance-dictionaries).
+The [round 45 plan](roadmap.md#round-45--full-featured-high-performance-dictionaries)
+started at `f8c9574a`. The shared reader now opens original GCIDE files
+with DictZip, HTML and synonyms. No conversion or definition shortening
+was required. HTML becomes inert reader text with paragraph and line
+breaks. Styling, embedded media and scripts are not reproduced.
+
+| Host | Evidence | Boundary |
+| --- | --- | --- |
+| Shared Rust | All 108,121 GCIDE headword rows and 11,466 synonym rows resolved after restoring 14,988 bytes of checkpoints. Long entries page forward and back at both 480 × 800 and 800 × 480. | [File limits](dictionaries.md#files-and-limits) include 128 KiB per raw definition. |
+| Desktop | Installed, validated, reopened and removed the original set. The 99,513-byte HTML entry decoded in 146,881 additional Rust heap bytes. Verified occupied-slot protection on a temporary card. | Host files. The entry measurement excludes the open dictionary. |
+| Web | Original files in WASM and offline Chromium. The shared installer fixture matched the browser for a long HTML definition and its synonym. Wide and narrow import, cancel and replacement tests passed. | Up to four tab-local sets, 64 MiB combined. |
+| Kindle | PW5 and PW6 filesystem simulations found the named GCIDE folder. Alias and headword screens matched the plain-text references and kept the passage. | Host simulation only. |
+| Waveshare | Host tests covered slot selection, cancellation, Unicode lookup and return to the selected word. Shared adapter tests covered cache recovery. | No physical card or panel timing. |
+| X4 Pro | Full firmware built. The 480 × 800 daily reader displayed the expected compressed entry, restored its frame on dismissal and preserved the anchor and turn count. | Temporary host card, standard font and simulated display. |
+
+### X4 Pro dictionary measurements
+
+Five release [benchmark runs](dictionaries.md#benchmark-the-original-gcide-package)
+used GCIDE and the word **Green**. Timings start at **Define** and include
+host file I/O, layout, drawing and a frame checksum.
+
+| Scenario | Samples | Median | Index validation polls per lookup |
+| --- | ---: | ---: | ---: |
+| First validation | 5 | 33.82 ms | 1,869 |
+| Repeat lookup after dismissal | 60 | 13.02 ms | 0 |
+| Reopened reader with saved checkpoints | 30 | 14.20 ms | 0 |
+| Page turn without a dictionary | 120 | 11.73 ms | — |
+| Page turn with GCIDE installed | 120 | 11.93 ms | — |
+
+Peak additional Rust heap from selection through the result was 79,606
+bytes. Median turns differed by 0.20 ms. This small difference does not
+establish a device regression or guarantee unchanged performance. The
+measurements exclude existing reader state, allocator overhead, stack,
+driver buffers, firmware scheduling waits, physical SD and e-ink refresh.
+The [device trial](roadmap.md#round-45--full-featured-high-performance-dictionaries)
+still needs to establish those costs. A saved index can be rebuilt after
+a change. File stamp and sample checks may miss an in-place edit with
+the same size, timestamps and sampled bytes.
 
 **X4 Pro installed · `f8c9574a`.** The reader booted with the saved passage,
 touch and frontlight. USB Drive mounted in Finder. The Mac verified the
@@ -119,7 +154,7 @@ On the physical daily build and `x4-daily` simulator, tap the center for
 the reading menu and choose **Text & layout** for typography. The connected
 `x4-pro` simulator opens typography directly and includes an on-screen
 keyboard for BookOrbit and search. Hold a word for half a second and
-release to look it up with an installed dictionary.
+release and tap **Define** on the X4 Pro to use an installed dictionary.
 
 ## Round 44 · Footnotes and internal navigation
 
@@ -924,7 +959,9 @@ results see [X4 Pro evidence](#x4-pro-evidence).
 | Return after a link jump | Back and forward | `[` and `]` | Return to passage | Return to passage | Jump back · simulator |
 | Local bookmarks and text highlights | — | B, M and H · drag or V to select and copy | Swipe up or Down key to bookmark or visit a saved passage | — | Center → Bookmarks, 32 entries per book |
 | Footer chapter shortcuts and configurable page tap zones | — | — | — | — | Tap footer or open Settings → Device & USB → Tap zones |
-| [Dictionaries](dictionaries.md) · switch sources and repeat lookup | 4 per tab | 8 configured | 4 slots | 4 slots | 4 slots |
+| [Dictionaries](dictionaries.md) · switch sources and repeat lookup | 4 per tab | 8 configured | 4 named or numbered | 4 named or numbered | 4 named or numbered |
+| [DictZip, HTML text, synonyms and long definitions](#round-45--dictionaries) | Yes | Yes | Shared device adapter | Shared device adapter | Full firmware, host tested |
+| Reuse dictionary index | In tab | Warm preferred set per book | Memory and state folder | Memory and state folder | Memory and SD |
 
 ## What the checks establish
 

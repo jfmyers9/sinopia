@@ -197,7 +197,7 @@ reopen Sinopia to refresh fonts already in use.
 - **Fonts** · Choose **Install…** and select a TTF or OTF file. In a book,
   press **A** to choose the new face in Aa.
 - **Dictionaries** · Choose **Install…** and select a StarDict `.ifo`
-  beside its matching `.idx` and uncompressed `.dict`. Press **D** in a
+  beside its matching `.idx`, `.dict` or `.dict.dz` and optional `.syn`. Press **D** in a
   book to look up a word. Press **D** again to switch sources. See the
   [dictionary guide](docs/dictionaries.md#desktop-configuration) for limits.
 - **Reopen the last book at launch** · Turn this on and quit with a book

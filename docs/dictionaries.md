@@ -37,17 +37,41 @@ On [Web](../platforms/web/README.md#look-up-words-in-local-dictionaries),
 open **Dictionary**. Choose `dictionary.ifo`, `dictionary.idx` and
 `dictionary.dict` together, then use **Add dictionary** for the three
 `dictionary2` files. Choose the source and the word and select **Look up**.
-The 64 MiB file budget covers up to four sets and any pending replacement.
+For compressed sets, select `.dict.dz` as the data file and include
+`.syn` when available. The 64 MiB tab budget includes up to four sets and
+any pending replacement.
 Reloading the page clears the dictionaries.
 
 ## Install on a device
 
-On the X4 Pro, choose [USB Drive](usb.md#usb-drive) to mount the card
-without removing it. On other devices close the reader first. Keep the
-source and destination stable. Use an
-existing state folder, such as `Sinopia` at the root of a mounted
-[SD card](../platforms/esp32/README.md#reading-tools) or the state path
-passed to the [Kindle simulator](../platforms/kindle/README.md). This
+For GCIDE on the X4 Pro, extract the outer archive on your computer.
+Keep the four original files together. Choose **Home → Settings → Device
+& USB → USB transfer → [USB Drive](usb.md#usb-drive)**. In Finder, create
+`/Sinopia/Dictionaries/GCIDE/` and copy these files inside it.
+
+- `stardict.dict.dz` (leave compressed)
+- `stardict.idx`
+- `stardict.syn` (optional alternate spellings)
+- `stardict.ifo` (copy last)
+
+Eject in Finder and let the reader restart. Hold a word and tap **Define**.
+The first lookup indexes the dictionary. Use **Full entry** for longer
+definitions. A cache file named `word-index-N.bin` in the state folder
+speeds up later lookups. It contains index checkpoints and file identity
+information. Keep the dictionary files stable while reading. If you replace
+an index in place with an identically stamped file, remove its disposable
+cache while the card is mounted to force fresh validation.
+
+Other StarDict sets can keep their own filenames. Use a common stem for
+each set and supply exactly one data file. Device readers look directly
+under `Dictionaries/` and one folder below it, scanning at most eight
+subfolders and 128 directory entries. Numbered files at the state root
+keep their slots. Up to four sources are selectable in total. A converted
+copy and the original count separately.
+
+For a numbered installation with the command-line tool, use the existing
+`Sinopia` directory on a mounted card or the state folder of a stopped
+[Kindle simulator](../platforms/kindle/README.md). This
 example uses a new local test folder.
 
 ```sh
@@ -65,7 +89,7 @@ cannot guarantee that every definition is readable. Use `lookup` to
 probe a particular word.
 
 The installer refuses occupied and partial slots. An interruption can
-leave files behind. Inspect all three filenames before removing a partial
+leave files behind. Inspect all components before removing a partial
 copy or use another empty slot. Keep a backup before replacing a set.
 The installer assumes one writer and a trusted local destination.
 
@@ -86,13 +110,13 @@ a selection or **Back to book** to return to the same passage.
 ## Desktop configuration
 
 On macOS, choose **Sinopia → Settings… → Dictionaries → Install…**.
-Select a StarDict `.ifo` with matching `.idx` and uncompressed `.dict`
-files in the same folder. Use a unique filename stem for each dictionary.
+Select a StarDict `.ifo` with matching `.idx`, `.dict` or `.dict.dz`
+and optional `.syn` files in the same folder. Use a unique filename stem for each dictionary.
 Sinopia validates a private copy and shows the filename in Settings.
 Disable or enable a copy there. Changes take effect the next time you
 open lookup. Managed dictionaries are searched by filename after
 any sources configured at launch, up to eight active sources in total.
-The Mac installer accepts up to 128 MiB of data per `.dict` file.
+The Mac installer accepts up to 128 MiB of data per data file.
 The app keeps at most 16 installed dictionaries and 512 MiB including
 disabled copies.
 
@@ -127,16 +151,14 @@ cache. Closing the book releases it.
 
 ## Files and limits
 
-Open a user-selected `.ifo` and its sibling `.idx` and `.dict` files with
-the same base name. Supply all three readers to `StarDict::open` and keep
-the index and data sources stable until the dictionary is closed. Desktop
-can use `FileReader`. A device can supply its own `ReadAt` adapter.
-
-The supported subset is uncompressed StarDict 2.4.2 and 3.0.0 with 32-bit
-offsets and plain UTF-8 definitions (`sametypesequence=m`). Compression,
-synonym files, markup and alternate data sequences are outside this subset.
-See the
-[StarDict file format](https://github.com/huzheng001/stardict-3/blob/master/dict/doc/StarDictFileFormat).
+Use StarDict 2.4.2 or 3.0.0 with 32-bit offsets, an uncompressed
+`.idx` and UTF-8 plain text (`sametypesequence=m`) or HTML (`h`).
+The shared reader normalizes paragraphs, line breaks and common entities
+to inert text. It does not run scripts, fetch links or reproduce CSS.
+Supply a raw `.dict` or a DictZip v1 `.dict.dz` with random-access chunks.
+Ordinary gzip, `.idx.gz`, mixed fields and XDXF are unsupported.
+Keep the files stable until the dictionary closes.
+See the [StarDict file format](https://github.com/huzheng001/stardict-3/blob/master/dict/doc/StarDictFileFormat).
 
 Within a set, lookup tries the exact spelling first, then ASCII lowercase
 and finally Unicode lowercase per character. With a curly apostrophe
@@ -144,23 +166,27 @@ and finally Unicode lowercase per character. With a curly apostrophe
 duplicate wins. For instance, `Reader’s` can match `reader's` and `ÉCOLE`
 can match `école`. The lookup skips duplicate probes and expansions over
 255 bytes. It neither strips accents nor normalizes combining marks.
-A query can make at most six index searches using one 255-byte scratch
-buffer. The index keeps its original ASCII-insensitive sort order and
+Headwords take precedence over aliases. A query can make at most six
+probes per index using one 255-byte scratch buffer. The index keeps its original ASCII-insensitive sort order and
 bytewise tie break.
 
 | Limit | Maximum |
 | --- | ---: |
 | Metadata | 8 KiB |
-| Index | 8 MiB and 250,000 entries |
+| Index and optional synonym index | 8 MiB and 250,000 records each |
 | Headword | 255 bytes |
-| Definition | 8 KiB |
-| Retained index offsets | 15,628 bytes of entries |
+| Definition | 128 KiB before HTML cleanup, at most 64 compressed chunks |
+| DictZip | 8,192 chunks, 32 KiB inflate history and 4 KiB input buffer |
+| Sparse offsets and optional search prefixes | 64 KiB budget across both indexes |
 | Index read buffer | 2 KiB |
 
 Opening validates index structure, entry count, UTF-8 keys and sort order
 in one pass. Lookup searches the sparse offsets and scans at most 65
 records per spelling after that search. It reads only the matched definition
-and checks its range before allocating. An invalid definition leaves other
+and checks its range before allocating. DictZip inflates only intersecting
+chunks. The reader checks chunk structure and output lengths without a
+full-file CRC pass during lookup. The full entry holds one bounded string
+and saves up to 4,096 visited page offsets for incremental paging. An invalid definition leaves other
 words searchable. The modal reuses the existing frame and keeps the selected
 range and one bounded definition in memory.
 
@@ -172,6 +198,11 @@ parses the metadata, then reserves all checkpoint offsets. The caller's
 byte limit applies to the two allocations separately. The metadata buffer
 is freed before the checkpoint reservation. Either request can return
 `LookupError::Limit` if it exceeds the budget or allocation fails.
+
+Attach an optional synonym index with `job.with_synonyms(syn)` before the
+first step. With unchanged sources, `job.restore(bytes)` accepts the result
+of `dict.checkpoints()`. The host must check source identity and retry
+validation on a stale or damaged cache.
 
 Keep the job between host callbacks and call `job.step(records_per_step)`
 once per batch. A host using `sinopia_reader::WorkBudget` can charge one
@@ -195,7 +226,7 @@ Cancellation takes effect between calls. A blocking source read can
 still delay a batch, and the record quota gives no elapsed-time guarantee.
 
 On a 64-bit macOS host the 250,000-record fixture used 15,628 peak live
-Rust heap bytes and a 2,400-byte inline job with slice readers. The
+Rust heap bytes and a 2,544-byte inline job with slice readers. The
 heap measurement covers opening only. It excludes fixture storage, stack
 space, allocator overhead, host I/O buffers and subsequent definition
 lookups. Inline size depends on the source types and target.
@@ -209,8 +240,8 @@ effect. The window never waits for that work. It accepts a result only
 for the current word and dictionary selection.
 
 The worker can retain one warm source while validating one fallback.
-Each validation has a 16 KiB metadata or checkpoint budget. The query is
-at most 255 UTF-8 bytes and the returned definition at most 8 KiB.
+Each validation has a 64 KiB checkpoint budget. The query is at most
+255 UTF-8 bytes and the definition at most 128 KiB before cleanup.
 These limits exclude the worker stack, host file buffers, stored paths,
 channel and allocator overhead. A new lookup waits for a cancelled
 worker to finish before starting the latest selection.
@@ -281,3 +312,24 @@ misses, damaged indexes and entries, and the fallback definition rendered
 through `ReadingView`. The fallback test verifies that the time spent
 inside the modal is excluded from persisted reading statistics and that
 dismissal preserves the anchor without a page turn or a progress write.
+
+## Benchmark the original GCIDE package
+
+Set `SINOPIA_GCIDE` to an absolute directory containing the extracted
+`stardict.ifo`, `stardict.idx`, `stardict.syn` and `stardict.dict.dz`. The
+tests use disposable state and do not contact a service or a real reader.
+
+```sh
+cargo test --locked --release -p sinopia --no-default-features --example dictionary all_gcide -- --ignored --nocapture
+cargo test --locked -p sinopia --bin sinopia original_gcide -- --ignored --nocapture
+cargo test --locked --release -p sinopia-esp32 --features catalog --test x4_dictionary bench::gcide -- --ignored --nocapture
+```
+
+The command-line check reloads saved checkpoints and looks up every row
+in both indexes. The Desktop test installs and removes the set and checks
+a synonym and the largest entry in the pinned English package. The X4
+test checks a definition against expected pixels, dismisses it and verifies
+the anchor and turn count. Times include the host filesystem, drawing and
+a frame checksum. They exclude firmware scheduling, physical card access,
+e-ink refresh and user input time. Measured Rust allocations exclude the
+stack, allocator overhead, existing reader state and host I/O buffers.

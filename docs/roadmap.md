@@ -11,10 +11,11 @@ The entire flow works offline with directional controls, select and back.
 
 ## Round 45 · Full-featured, high-performance dictionaries
 
-Starting from local main `f8c9574a`. Open the original extracted GCIDE
-files offline, preserve legacy dictionaries, and return to the exact same
-passage. Keep dictionary work off the reading path. Track software results
-and physical evidence [separately](parity.md#round-45--dictionaries).
+Integrated from local main `f8c9574a`. [Install the original extracted
+GCIDE set](dictionaries.md#install-on-a-device) with its compressed data,
+HTML definitions and synonym index. Numbered installations keep working.
+The device builds checkpoints at first use and reuses them on return.
+See [measurements and physical checks](parity.md#round-45--dictionaries).
 
 | Owner | Scope and acceptance |
 | --- | --- |
@@ -27,6 +28,12 @@ For the X4 Pro aim for under 50 ms per repeat lookup, under 250 ms
 for a first lookup with saved checkpoints and less than 256 KiB additional
 working memory. Measure first validation separately. Check page turns
 with and without a dictionary. Host results cannot establish SD timing.
+
+The next physical check is to load the original package in a new named
+folder alongside the existing converted copy. Compare lookup before and
+after Power sleep, page through a long definition and confirm dismissal
+keeps the same passage. Measure stack headroom, heap and first and repeat
+timings on the real SD card before treating the targets as met.
 
 ## Round 44 · Footnotes and internal navigation
 
