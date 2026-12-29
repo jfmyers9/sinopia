@@ -680,6 +680,9 @@ fn activity_is_read_only_and_owns_its_own_book_cursor_across_wake() {
             [
                 books,
                 tap(774, 1550),
+                Event::Command(Select),
+                Event::Command(Menu),
+                Event::Command(Down),
                 tap(420, 242),
                 tap(719, 245),
                 Event::Touch(Swipe(Direction::Left)),

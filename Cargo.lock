@@ -1979,7 +1979,7 @@ version = "0.1.0"
 name = "sinopia-kindle"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "evdev",
  "sinopia-core",
  "sinopia-device",

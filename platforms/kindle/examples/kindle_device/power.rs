@@ -11,20 +11,37 @@ use std::{
 pub(super) struct Listener(Child);
 impl Drop for Listener {
     fn drop(&mut self) {
-        let _ = self.0.kill();
+        // Closing stdin releases the supervisor even when the host exits
+        // by signal and Rust destructors never run.
+        drop(self.0.stdin.take());
         let _ = self.0.wait();
     }
 }
 
 pub(super) fn listen(tx: SyncSender<io::Result<Message>>) -> io::Result<Listener> {
     let mut listener = Listener(
-        Command::new("lipc-wait-event")
+        // Only this parent holds the write end of the lifetime pipe.
+        // Forward powerd output directly and close the supervisor's copy
+        // so a failed listener is still reported immediately.
+        Command::new("sh")
+            .arg("-c")
+            .arg(
+                r#"
+                lipc-wait-event "$@" </dev/null &
+                pid=$!
+                exec 1>&-
+                trap 'kill -KILL "$pid" 2>/dev/null; wait "$pid" 2>/dev/null' EXIT
+                trap 'exit' HUP INT TERM
+                read -r ignored
+            "#,
+            )
+            .arg("sinopia-power")
             .args([
                 "-m",
                 "com.lab126.powerd",
                 "goingToScreenSaver,readyToSuspend,outOfScreenSaver",
             ])
-            .stdin(Stdio::null())
+            .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()?,
     );

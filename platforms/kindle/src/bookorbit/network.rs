@@ -88,23 +88,30 @@ fn start_installed(cancel: &AtomicBool) -> bool {
     {
         return false;
     }
-    let Ok(mut child) = Command::new("/mnt/us/koreader/plugins/tailscale.koplugin/bin/tailscaled")
-        .args([
-            "--statedir=/var/local/koreader-tailscale/",
-            "--tun=userspace-networking",
-            "--socks5-server=127.0.0.1:1055",
-            "--outbound-http-proxy-listen=127.0.0.1:1056",
-        ])
-        .env("SSL_CERT_FILE", "/mnt/us/koreader/data/ca-bundle.crt")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-    else {
+    // Start the daemon inside its reaper. Failure to allocate a thread
+    // must not leave an unowned child behind.
+    let Ok(reaper) = std::thread::Builder::new().spawn(|| {
+        if let Ok(mut child) =
+            Command::new("/mnt/us/koreader/plugins/tailscale.koplugin/bin/tailscaled")
+                .args([
+                    "--statedir=/var/local/koreader-tailscale/",
+                    "--tun=userspace-networking",
+                    "--socks5-server=127.0.0.1:1055",
+                    "--outbound-http-proxy-listen=127.0.0.1:1056",
+                ])
+                .env("SSL_CERT_FILE", "/mnt/us/koreader/data/ca-bundle.crt")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+        {
+            let _ = child.wait();
+        }
+    }) else {
         return false;
     };
     for _ in 0..40 {
-        if cancel.load(Ordering::Acquire) || !matches!(child.try_wait(), Ok(None)) {
+        if cancel.load(Ordering::Acquire) || reaper.is_finished() {
             break;
         }
         if proxy_ready() {
@@ -495,6 +502,10 @@ mod tests {
         let private = dir.join("private");
         profile::save(&private, &fields).unwrap();
         assert_eq!(profile::load(&private).unwrap(), fields);
+        fs::write(private.join("bookorbit.new"), "interrupted").unwrap();
+        profile::save(&private, &fields).unwrap();
+        assert_eq!(profile::load(&private).unwrap(), fields);
+        assert!(!private.join("bookorbit.new").exists());
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

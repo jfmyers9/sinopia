@@ -181,7 +181,9 @@ impl Ui {
             let data = format!("{id} {ch} {} {percent}", anchor.byte_offset);
             let _ = fat::save(&root.join("home.txt"), &data, snapshot);
         }
-        self.last = last;
+        if last.is_some() {
+            self.last = last;
+        }
     }
     fn switch(&mut self, tab: Tab, shelf: &mut EpubShelf<5>, root: &Path) -> io::Result<()> {
         self.activity = (tab == Tab::Activity).then(|| Box::new(Activity::open(root)));
@@ -231,6 +233,9 @@ impl Ui {
             Event::Command(Command::Back) if self.tab != Tab::Home => {
                 self.switch(Tab::Home, shelf, root)?;
                 return Ok(Paint);
+            }
+            Event::Command(_) if matches!(self.tab, Tab::Activity | Tab::Settings) => {
+                return Ok(Miss);
             }
             Event::Command(k) => return Ok(Key(k)),
             Event::Touch(g) => g,

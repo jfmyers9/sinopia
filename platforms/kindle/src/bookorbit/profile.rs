@@ -61,6 +61,12 @@ pub(super) fn save(dir: &Path, fields: &[String; 5]) -> io::Result<()> {
     }
     private_directory(dir)?;
     let tmp = dir.join("bookorbit.new");
+    // A single launcher owns this private directory. Remove only the
+    // uncommitted name and still create exclusively without following links.
+    match fs::remove_file(&tmp) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        other => other?,
+    }
     let mut f = options.write(true).create_new(true).open(&tmp)?;
     let result = (|| {
         f.write_all(fields.join("\n").as_bytes())?;

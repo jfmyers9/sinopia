@@ -43,9 +43,9 @@ esac
 echo "PW5 check passed"
 [ "$1" = read ] || exit 0
 
-# Teardown can send TERM to the launcher. Arm recovery *before* requesting
+# Teardown can send HUP or TERM to the launcher. Arm recovery *before* requesting
 # the stop, including when Upstart changes state but reports a failure.
-trap '' TERM
+trap '' HUP TERM
 restore=yes
 stop lab126_gui
 case "$(status lab126_gui)" in
@@ -53,6 +53,7 @@ case "$(status lab126_gui)" in
     *) echo "Kindle UI did not stop"; exit 1 ;;
 esac
 sleep 2
+trap 'exit 129' HUP
 trap 'exit 143' TERM
 ./kindle_device --run-pw5 "$fbink" &
 child=$!

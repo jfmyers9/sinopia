@@ -137,7 +137,10 @@ impl Orbit {
         let publishing = matches!(task, Task::Confirm(_, true));
         if std::thread::Builder::new()
             .spawn(move || {
-                let result = network::run(task, fields, book, &flag);
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    network::run(task, fields, book, &flag)
+                }))
+                .unwrap_or(Err("Transfer stopped."));
                 if tx.send(result).is_ok() {
                     notify();
                 }

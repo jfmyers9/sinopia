@@ -79,8 +79,9 @@ impl Passages {
             let top = frame.height() - usize::from(INSET);
             let face =
                 sinopia_core::controls::bookshelf::Labels::new(sinopia_device::typography::SANS)?;
-            for row in frame.rows_mut().skip(top).take(3) {
-                row.fill(0);
+            // Hidden reader chrome lets text occupy these rows.
+            for (i, row) in frame.rows_mut().skip(top).enumerate() {
+                row.fill(if i < 3 { 0 } else { 255 });
             }
             face.line(frame, 37., "Cancel", 0..w / 4, top + 59, true);
             let hint = if self.touch && sel.anchored() && self.message.is_none() {
@@ -201,11 +202,19 @@ impl Passages {
     // Continue the lookup's hidden interval. Only an explicit Save writes a mark.
     pub fn highlight_word(&mut self, selection: sinopia_core::selection::Selection) {
         self.message = None;
+        if self.saved.is_none() {
+            self.focus = Some(0);
+            return;
+        }
         self.selection = Some(selection);
     }
 
     pub fn highlight(&mut self, screen: &ReaderScreen<'_>) -> Change {
         self.message = None;
+        if self.saved.is_none() {
+            self.focus = Some(0);
+            return Change::Opened;
+        }
         self.selection = sinopia_core::selection::Selection::new(screen.reader().page_text());
         if self.selection.is_some() {
             Change::Opened
@@ -227,8 +236,8 @@ impl Passages {
             Event::Touch(Gesture::Tap(x, y))
                 if usize::from(y) < frame.height() - usize::from(INSET) =>
             {
-                self.message = None;
                 return Some(if sel.tap(reader, x, y) {
+                    self.message = None;
                     Change::Redraw
                 } else {
                     Change::None
@@ -380,4 +389,44 @@ impl Passages {
         self.focus = Some(i);
         Some(Change::Redraw)
     }
+}
+
+#[test]
+fn highlight_bar_owns_its_pixels_and_an_empty_tap_keeps_the_error_visible() {
+    let font = sinopia_fonts::SERIF;
+    let mut frame = Frame::new(1236, 1648, 1236 * 1648).unwrap();
+    let reader = sinopia_core::TextReader::new(
+        "A long line of text. ".repeat(800),
+        font,
+        &frame,
+        sinopia_core::TextStyle::new(36),
+    )
+    .unwrap();
+    let mut screen = ReaderScreen::new(reader, font, 36);
+    let mut panel = Passages {
+        touch: true,
+        ..Default::default()
+    };
+    assert_eq!(panel.highlight(&screen), Change::Opened);
+    assert!(panel.selection.is_none() && panel.focus.is_some());
+    let mut selection =
+        sinopia_core::selection::Selection::new(screen.reader().page_text()).unwrap();
+    selection.start();
+    panel.selection = Some(selection);
+    panel.message = Some("Cannot save");
+    panel.draw(&screen, &mut frame, font).unwrap();
+    for y in frame.height() - 110..frame.height() - 92 {
+        assert_eq!(frame.gray_at(1110, y), 0);
+        assert_eq!(frame.gray_at(705, y), 255);
+    }
+    assert_eq!(
+        panel.input(Event::Touch(Gesture::Tap(1, 1)), &mut screen, &frame),
+        Some(Change::None)
+    );
+    assert_eq!(panel.message, Some("Cannot save"));
+    assert_eq!(
+        panel.input(Event::Touch(Gesture::Tap(480, 1590)), &mut screen, &frame),
+        Some(Change::Redraw)
+    );
+    assert!(panel.message.is_none());
 }

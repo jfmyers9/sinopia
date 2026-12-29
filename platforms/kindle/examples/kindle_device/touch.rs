@@ -102,7 +102,7 @@ impl<'a> Input<'a> {
         let mut requested = false;
         loop {
             #[cfg(feature = "bookorbit")]
-            if !self.asleep && core::mem::take(&mut self.pending) {
+            if !self.asleep && !requested && core::mem::take(&mut self.pending) {
                 return Ok(Some(Event::Network));
             }
             let idle = if requested {

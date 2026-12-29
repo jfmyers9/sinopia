@@ -1,5 +1,7 @@
 """Exercise both KMC entries with simulated Upstart, powerd and a padded display."""
 from pathlib import Path
+import os
+import time
 import shlex
 import shutil
 import subprocess
@@ -37,7 +39,10 @@ def verify(binary, desktop_page, gesture):
         tools.mkdir()
         for name in ("sh", "mkdir", "rmdir", "cp"):
             (tools / name).symlink_to(shutil.which(name))
-        (tools / "wait-fixture").symlink_to(shutil.which("sleep"))
+        # Some multicall coreutils check argv[0]. Preserve the utility name
+        # and bypass the no-delay sleep stub in the fixture PATH.
+        sleep_bin = shlex.quote(shutil.which("sleep"))
+        executable(tools / "wait-fixture", f'exec {sleep_bin} "$@"')
         for name in ("start", "stop", "status", "lipc-set-prop", "lipc-wait-event", "sleep"):
             executable(tools / name, r'''
 case "${0##*/}" in
@@ -48,11 +53,13 @@ case "${0##*/}" in
         echo stop >> "$root/trace"
         echo stop/waiting > "$root/gui"
         # The system may send TERM to the launcher during GUI teardown.
+        kill -HUP "$PPID"
         kill -TERM "$PPID"
         [ "$case_name" != partial-stop ] || exit 2
         ;;
     lipc-wait-event)
         [ "$*" = "-m com.lab126.powerd goingToScreenSaver,readyToSuspend,outOfScreenSaver" ]
+        echo "$$" > "$frames/listener"
         exec wait-fixture 30 ;;
     lipc-set-prop)
         [ "$*" = "-i com.lab126.powerd touchScreenSaverTimeout 1" ]
@@ -72,6 +79,12 @@ if [ "$*" = "-e" ]; then
 fi
 [ "$*" = "-q -f -w -s" ]
 echo refresh >> "$root/trace"
+if [ "$case_name" = terminated ]; then
+    # Terminate the fixture reader without Rust destructors.
+    [ -f "$frames/listener" ] || wait-fixture 1
+    kill -TERM "$PPID"
+    exit 0
+fi
 n=1
 while [ -f "$frames/$n" ]; do n=$((n+1)); done
 cp "$root/fb0" "$frames/$n"
@@ -117,6 +130,16 @@ cp "$root/fb0" "$frames/$n"
         first, turn, back = gesture(600, 250), gesture(1100, 800), gesture(600, 30, (600, 700))
         start = ["probe", "stop", "probe", "timer"]
         assert launch("power-error", ok=False) == start + ["start"]
+        assert launch("terminated", first, ok=False) == start + ["refresh", "start"]
+        listener = int((root / "terminated/listener").read_text())
+        for _ in range(100):
+            try:
+                os.kill(listener, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.02)
+        else:
+            raise AssertionError("powerd listener survived a terminated reader")
         assert launch("rejected", first + turn, fail=3, ok=False) == start + ["refresh"] * 3 + ["start"]
         assert not list((app / "state").glob("*.position"))
         assert launch("read", first + turn + back * 2) == start + ["refresh"] * 4 + ["start"]
