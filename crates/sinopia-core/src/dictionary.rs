@@ -817,6 +817,40 @@ mod tests {
     const FONT: &[u8] = include_bytes!("../tests/fixtures/LiberationSerif-Regular.ttf");
 
     #[test]
+    fn large_entry_pages_preserve_every_line_in_both_directions() {
+        let body = "Café and sea. High tide, low tide.\n".repeat(2600);
+        for (width, height) in [(480, 800), (800, 480)] {
+            let frame = Frame::with_format(width, height, PixelFormat::Mono1, 48000).unwrap();
+            let panel = Panel::new(&frame, FONT, 28).unwrap();
+            let mut pages = Pages::default();
+            let lines: Vec<_> = panel.lines(&body).collect();
+            let check = |pages: &Pages| {
+                let start = pages.first_line;
+                let actual = panel.lines(pages.current(&panel, &body)).take(panel.rows);
+                assert!(
+                    actual.eq(lines[start..(start + panel.rows).min(lines.len())]
+                        .iter()
+                        .copied())
+                );
+            };
+            loop {
+                check(&pages);
+                if !pages.turn(Command::Down, &panel, &body) {
+                    break;
+                }
+            }
+            assert!(pages.first_line > 1000 && pages.first_line + panel.rows >= lines.len());
+            while pages.turn(Command::Up, &panel, &body) {
+                check(&pages);
+            }
+            assert_eq!(pages.first_line, 0);
+            assert_eq!(pages.starts.len(), lines.len().div_ceil(panel.rows) - 1);
+            pages.reset();
+            assert!(pages.starts.is_empty());
+        }
+    }
+
+    #[test]
     fn held_word_uses_visible_heading_geometry_and_chapter_bytes() {
         let source = include_bytes!("../tests/fixtures/the-tide-clock.epub");
         for (w, h, format, size, x, y) in [
