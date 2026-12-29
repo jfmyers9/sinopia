@@ -1,28 +1,29 @@
 import { DictionaryImport } from './sinopia_web.js';
 
-const limits = { ifo: 8192, idx: 8 * 1024 * 1024, dict: 32 * 1024 * 1024 };
+const limits = { ifo: 8192, idx: 8 * 1024 * 1024, dict: 32 * 1024 * 1024, syn: 8 * 1024 * 1024 };
+const instructions = 'Select matching .ifo, .idx and .dict or .dict.dz files. Include .syn for synonyms.';
 const chunkSize = 256 * 1024;
 const maxSources = 4;
 const maxBytes = 64 * 1024 * 1024;
 
 function checkFiles(files) {
-  const instructions = 'Choose the matching .ifo, .idx and .dict files together.';
-  if (files.length !== 3) throw Error(instructions);
+  if (files.length !== 3 && files.length !== 4) throw Error(instructions);
   const parts = new Map();
   let name;
   for (const file of files) {
-    const match = /^(.+)\.(ifo|idx|dict)$/i.exec(file.name);
+    const match = /^(.+)\.(ifo|idx|dict(?:\.dz)?|syn)$/i.exec(file.name);
     if (!match || (name !== undefined && name !== match[1])) throw Error(instructions);
     name = match[1];
-    const type = match[2].toLowerCase();
+    const type = match[2].toLowerCase().split('.')[0];
     if (parts.has(type)) throw Error(instructions);
     if (!Number.isSafeInteger(file.size) || file.size <= 0) throw Error('Each file must contain data.');
     if (file.size > limits[type]) {
-      throw Error('File too large. Limits are 8 KiB for .ifo, 8 MiB for .idx and 32 MiB for .dict.');
+      throw Error('File too large. Use up to 8 KiB for .ifo, 8 MiB each for .idx and .syn, and 32 MiB for .dict or .dict.dz.');
     }
     parts.set(type, file);
   }
-  return { name, metadata: parts.get('ifo'), index: parts.get('idx'), data: parts.get('dict') };
+  if (!parts.has('ifo') || !parts.has('idx') || !parts.has('dict')) throw Error(instructions);
+  return { name, metadata: parts.get('ifo'), index: parts.get('idx'), data: parts.get('dict'), synonyms: parts.get('syn') };
 }
 
 async function read(file, offset, length) {
@@ -56,7 +57,8 @@ export function createDictionary({ root, notify }) {
   root.classList.add('dictionary');
   const picker = element('input');
   picker.type = 'file';
-  picker.accept = '.ifo,.idx,.dict';
+  // Some native pickers filter by the last suffix. checkFiles requires the full name.
+  picker.accept = '.ifo,.idx,.dict,.dict.dz,.dz,.syn';
   picker.multiple = true;
   picker.hidden = true;
   const button = text => {
@@ -74,7 +76,7 @@ export function createDictionary({ root, notify }) {
   actions.append(choose, replace, remove, stop, picker);
   const status = element('span');
   status.setAttribute('role', 'status');
-  const hint = element('p', 'Select matching .ifo, .idx and .dict files together. Up to four dictionaries, 64 MiB total, in this tab only.');
+  const hint = element('p', instructions + ' Up to four dictionaries, 64 MiB total, in this tab only.');
   const label = element('label', 'Word on this page');
   const words = element('select');
   label.append(words);
@@ -156,19 +158,20 @@ export function createDictionary({ root, notify }) {
     update();
     if (focused === choose || focused === replace) stop.focus();
     try {
-      const { name, metadata, index, data } = checkFiles(picker.files);
+      const { name, metadata, index, data, synonyms } = checkFiles(picker.files);
       picker.value = '';
       if (target >= maxSources) throw Error('Remove or replace a dictionary first.');
       // The old source stays live throughout validation, including replacement.
       // Check the entire reservation before reading a single file.
-      const bytes = metadata.size + index.size + data.size;
+      const bytes = metadata.size + index.size + data.size + (synonyms?.size ?? 0);
       if (sets.reduce((total, set) => total + set.bytes, bytes) > maxBytes) {
         throw Error('The 64 MiB limit includes loaded dictionaries and the new files. Remove a dictionary first.');
       }
       const info = await read(metadata, 0, metadata.size);
       if (!current(request)) return;
-      request.job = new DictionaryImport(info, index.size, data.size);
-      for (const file of [index, data]) {
+      request.job = new DictionaryImport(info, index.size, data.size, synonyms?.size);
+      for (const file of [index, data, synonyms]) {
+        if (!file) continue;
         for (let offset = 0; offset < file.size; offset += chunkSize) {
           const chunk = await read(file, offset, Math.min(chunkSize, file.size - offset));
           if (!current(request)) return;
@@ -186,8 +189,9 @@ export function createDictionary({ root, notify }) {
           request.loaded = true;
           return;
         }
-        // Each WASM call validates at most 1,024 records.
-        await new Promise(resolve => setTimeout(resolve, 0));
+        // Yield for input after 1,024 records without adding a timer delay per batch.
+        if (typeof globalThis.scheduler?.yield === 'function') await globalThis.scheduler.yield();
+        else await new Promise(resolve => setTimeout(resolve, 0));
       }
     } catch (error) {
       if (!current(request)) return;
@@ -238,6 +242,7 @@ export function createDictionary({ root, notify }) {
     if (pending || !active || !words.value) return;
     status.textContent = '';
     try {
+      // The shared reader converts HTML to text. Keep even decoded tags inert.
       result.textContent = active.dictionary.lookup(words.value) ?? 'No definition found.';
     } catch (error) {
       result.textContent = error.message;

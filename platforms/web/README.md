@@ -176,12 +176,14 @@ download leaves the open book available.
 
 ## Look up words in local dictionaries
 
-1. Open **Dictionary** (D) and choose **Choose files**. Select one
-   uncompressed StarDict set together, for example `coast.ifo`,
-   `coast.idx` and `coast.dict`. Use version 2.4.2 or 3.0.0 with
-   32-bit offsets and plain UTF-8 definitions (`sametypesequence=m`).
+1. Open **Dictionary** (D) and choose **Choose files**. Select the
+   matching StarDict files together. For GCIDE, unpack the archive and
+   select `stardict.ifo`, `stardict.idx`, `stardict.dict.dz` and
+   `stardict.syn`. Keep the DictZip file compressed. Uncompressed
+   `.dict` also works. The optional `.syn` adds alternate headwords.
 2. Select **Word on this page** and press **Look up**. Select another
-   word and repeat without leaving the dialog. Tab moves between controls.
+   word and repeat without leaving the dialog. Tab to the definition
+   and use Page Down to read longer entries.
    Escape returns to the same passage without counting a page turn.
 3. Choose **Add dictionary** for each additional set. **Dictionary source**
    lists up to four numbered filename stems. Switching sources keeps the
@@ -195,16 +197,22 @@ Files, words and definitions stay in this tab. Closing the dialog keeps
 the dictionaries available across books. Reloading or leaving the reader
 clears them. The dictionary uses neither browser storage nor network requests.
 
+Use StarDict 2.4.2 or 3.0.0 with 32-bit offsets. The reader accepts
+plain UTF-8 or HTML definitions (`sametypesequence=m` or `h`) and displays
+both as text. A lookup reads only the needed DictZip chunks. The reader
+keeps the validated indexes in memory for subsequent lookups in this tab.
+
 The 64 MiB file budget includes every loaded set and one pending import,
 including the old set during replacement. Remove a set first if space is
-tight. Per-file limits are 8 KiB for metadata, 8 MiB for the index and
-32 MiB for definitions. Each set supports up to 250,000 entries with
-headwords up to 255 UTF-8 bytes and definitions up to 8 KiB each.
+tight. Per-file limits are 8 KiB for metadata, 8 MiB each for the main
+and synonym indexes and 32 MiB for the data file as selected. Each index
+supports up to 250,000 entries with headwords up to 255 UTF-8 bytes.
+An individual definition can contain up to 128 KiB before markup removal.
 
 The importer reads up to 256 KiB at a time and checks up to 1,024 index
 records per batch. Cancellation frees the pending WASM job and discards
-late reads. The file budget excludes sparse index offsets (up to 16 KiB
-per set), temporary buffers, browser and allocator overhead, and the reader.
+late reads. The file budget excludes sparse index offsets, DictZip chunk
+tables, temporary buffers, browser and allocator overhead, and the reader.
 
 ## Check reading statistics
 
