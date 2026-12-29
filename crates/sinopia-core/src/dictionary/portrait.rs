@@ -348,7 +348,7 @@ pub(super) fn definition(
     } = actions;
     frame.clear();
     let below = {
-        let mut lines = panel.lines(body).skip(first);
+        let mut lines = panel.lines(body);
         for (row, line) in lines.by_ref().take(panel.rows).enumerate() {
             draw_line(
                 frame,
@@ -526,7 +526,7 @@ mod tests {
                 assert_eq!(frame.gray_at(12, 372) == 0, page > 0);
                 assert_eq!(frame.gray_at(420, 372) == 0, page < 2);
                 assert!(
-                    matches!(overlay.state, Some(State::Definition {first_line, ..}) if first_line == page * rows)
+                    matches!(&overlay.state, Some(State::Definition {pages, ..}) if pages.first_line == page * rows)
                 );
                 if page == 0 {
                     assert!(frame.pixels() == first.get_or_insert_with(|| frame.pixels().to_vec()));

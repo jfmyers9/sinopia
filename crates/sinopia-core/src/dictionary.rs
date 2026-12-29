@@ -14,7 +14,7 @@ use crate::{
     touch::{Direction, Gesture},
 };
 use ab_glyph::{Font, FontRef, PxScaleFont, ScaleFont};
-use alloc::{borrow::Cow, string::String};
+use alloc::{borrow::Cow, string::String, vec::Vec};
 use core::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -25,12 +25,76 @@ enum Kind {
     Setup,
 }
 
+/// Lazily checkpoint the start of each visited definition page. Forward
+/// paging measures just the current page, even for a 100 KiB definition.
+/// On exceptionally narrow screens cap the checkpoint vector at 16 KiB
+/// and resume from its last offset. A failed reservation uses the same path.
+#[derive(Default)]
+struct Pages {
+    first_line: usize,
+    starts: Vec<u32>,
+}
+impl Pages {
+    fn reset(&mut self) {
+        self.first_line = 0;
+        self.starts.clear();
+    }
+
+    fn current<'b>(&self, panel: &Panel<'_>, body: &'b str) -> &'b str {
+        let pages = self.starts.len().min(self.first_line / panel.rows);
+        let mut at = if pages == 0 {
+            0
+        } else {
+            self.starts[pages - 1] as usize
+        };
+        for _ in pages * panel.rows..self.first_line {
+            if at == body.len() {
+                break;
+            }
+            at += line_len(&panel.font, &body[at..], panel.text_width as f32);
+        }
+        &body[at..]
+    }
+
+    fn turn(&mut self, command: Command, panel: &Panel<'_>, body: &str) -> bool {
+        match command {
+            Command::Left | Command::Up if self.first_line > 0 => {
+                self.first_line = self.first_line.saturating_sub(panel.rows);
+            }
+            Command::Right | Command::Down => {
+                if self.first_line / panel.rows >= self.starts.len() {
+                    let mut rest = self.current(panel, body);
+                    for _ in 0..panel.rows {
+                        if rest.is_empty() {
+                            return false;
+                        }
+                        rest = &rest[line_len(&panel.font, rest, panel.text_width as f32)..];
+                    }
+                    if rest.is_empty() {
+                        return false;
+                    }
+                    if self.starts.len() < 4096
+                        && self.starts.len() == self.first_line / panel.rows
+                        && let Ok(at) = u32::try_from(body.len() - rest.len())
+                        && self.starts.try_reserve(1).is_ok()
+                    {
+                        self.starts.push(at);
+                    }
+                }
+                self.first_line += panel.rows;
+            }
+            _ => return false,
+        }
+        true
+    }
+}
+
 enum State {
     Select(Range<usize>),
     Definition {
         word: Option<Range<usize>>,
         body: Cow<'static, str>,
-        first_line: usize,
+        pages: Pages,
         kind: Kind,
         expanded: bool,
     },
@@ -226,17 +290,15 @@ impl DictionaryOverlay {
                     *state = State::Definition {
                         word: None,
                         body: "There are no words on this page.".into(),
-                        first_line: 0,
+                        pages: Pages::default(),
                         kind: Kind::Miss,
                         expanded: false,
                     };
                 }
             }
-            State::Definition {
-                word, first_line, ..
-            } => {
+            State::Definition { word, pages, .. } => {
                 *word = word.as_ref().and_then(remap);
-                *first_line = 0;
+                pages.reset();
             }
         }
     }
@@ -249,7 +311,7 @@ impl DictionaryOverlay {
         self.state = Some(State::Definition {
             word: None,
             body: body.into(),
-            first_line: 0,
+            pages: Pages::default(),
             kind: Kind::Setup,
             expanded: false,
         });
@@ -265,7 +327,7 @@ impl DictionaryOverlay {
         self.state = Some(State::Definition {
             word: Some(word.clone()),
             body: body.into(),
-            first_line: 0,
+            pages: Pages::default(),
             kind: Kind::Setup,
             expanded: core::mem::take(&mut self.switching),
         });
@@ -284,7 +346,7 @@ impl DictionaryOverlay {
             None => State::Definition {
                 word: None,
                 body: "There are no words on this page.".into(),
-                first_line: 0,
+                pages: Pages::default(),
                 kind: Kind::Miss,
                 expanded: false,
             },
@@ -345,7 +407,7 @@ impl DictionaryOverlay {
         self.state = Some(State::Definition {
             word: Some(word.clone()),
             body,
-            first_line: 0,
+            pages: Pages::default(),
             kind,
             expanded: core::mem::take(&mut self.switching) && kind == Kind::Entry,
         });
@@ -491,7 +553,7 @@ impl DictionaryOverlay {
             },
             State::Definition {
                 body,
-                first_line,
+                pages,
                 word,
                 kind,
                 expanded,
@@ -506,28 +568,17 @@ impl DictionaryOverlay {
                         return Some(Change::None);
                     }
                     if command == Command::Menu
-                        || (*first_line == 0 && matches!(command, Command::Left | Command::Up))
+                        || (pages.first_line == 0 && matches!(command, Command::Left | Command::Up))
                     {
                         *expanded = false;
-                        *first_line = 0;
+                        pages.reset();
                         return Some(Change::Redraw);
                     }
                 }
                 let Ok(panel) = Panel::new(frame, ui_font, reader.font_size()) else {
                     return Some(Change::None);
                 };
-                let next = match command {
-                    Command::Left | Command::Up => first_line.saturating_sub(panel.rows),
-                    Command::Right | Command::Down
-                        if panel.lines(body).nth(*first_line + panel.rows).is_some() =>
-                    {
-                        *first_line + panel.rows
-                    }
-                    _ => *first_line,
-                };
-                let changed = next != *first_line;
-                *first_line = next;
-                if changed {
+                if pages.turn(command, &panel, body) {
                     Change::Redraw
                 } else {
                     Change::None
@@ -583,10 +634,7 @@ impl DictionaryOverlay {
                 }
             }
             State::Definition {
-                body,
-                first_line,
-                kind,
-                ..
+                body, pages, kind, ..
             } => {
                 let word = selection.and_then(|range| reader.page_text().get(range.clone()));
                 if summary && let (Some(range), Some(text)) = (selection, word) {
@@ -596,13 +644,14 @@ impl DictionaryOverlay {
                     return Ok(true);
                 }
                 let panel = Panel::new(frame, ui_font, reader.font_size())?;
+                let body = pages.current(&panel, body);
                 if portrait {
                     portrait::definition(
                         frame,
                         panel,
                         word,
                         body,
-                        *first_line,
+                        pages.first_line,
                         portrait::Actions {
                             setup: *kind == Kind::Setup,
                             highlight: self.highlights && *kind == Kind::Entry,
@@ -610,7 +659,7 @@ impl DictionaryOverlay {
                         },
                     );
                 } else {
-                    panel.draw(frame, word, body, *first_line);
+                    panel.draw(frame, word, body, pages.first_line);
                 }
             }
         }
@@ -695,7 +744,7 @@ impl<'a> Panel<'a> {
             );
         };
         let below = {
-            let mut lines = self.lines(body).skip(first_line);
+            let mut lines = self.lines(body);
             for (row, line) in lines.by_ref().take(self.rows).enumerate() {
                 draw(&self.font, line, 3 * inset + row * self.step, 2 * inset);
             }
