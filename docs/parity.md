@@ -19,18 +19,44 @@ monochrome glyph cache increased median paint peak by 8,960 bytes.
 The overall peak during the long chapter test stayed at 1,171,554 Rust
 heap bytes. These counts exclude stack, allocator overhead and drivers.
 
-**Physical baseline.** In the [eight-turn trial](x4-trial.md#corrected-build--2e0e29f),
+### Matched X4 Pro trial
+
+On the same physical reader, six Next presses followed by six Previous
+presses reached the same 12 passages at the same type size on both builds.
+The updated app reopened the starting passage, reported DMA enabled and
+finished every turn sooner. The owner reported clear pages and no missed
+turns. Full refreshes occurred on turns six and twelve in both runs.
+
+| Measured time | Pairs | `52a879c6` | `63311190` | Reduction |
+| --- | ---: | ---: | ---: | ---: |
+| Median partial turn | 10 | 1,675 ms | 1,144.5 ms | 31.7% |
+| Median full turn | 2 | 2,733 ms | 2,136.5 ms | 21.8% |
+| Total of all 12 steps | 12 | 22.271 s | 15.753 s | 29.3% |
+
+During partial turns, median time before display fell from 489.5 to
+146 ms. Median transfer time fell from 265 to 89 ms and the panel cycle
+remained near 770 ms. Post-display work stayed near 139 ms. Step timings
+exclude debounce and pauses between presses. USB interrupted the first
+baseline attempt, which was discarded. The repeat captured all 12 steps
+despite a reconnect. The first updated step had 856 ms of display time,
+consistent with a partial refresh, but lacked its separate transfer and
+panel record. Those two medians use the other nine matched partial turns.
+
+Both builds reported at least 5,516 bytes of unused reader stack in these
+samples. This short, USB-powered trial cannot establish battery life,
+long-session memory stability or ghosting across other books.
+
+**Earlier baseline.** In the [eight-turn trial](x4-trial.md#corrected-build--2e0e29f),
 the seven partial turns took a median 1,517 ms. The median turn by total
 duration included 372 ms before display, 265 ms of transfer, 773 ms of
 panel time and 106 ms after display, with millisecond rounding. That
 firmware predates the current typography and chapter footer.
 
-**Pending device check.** The new SPI path sends 150 pixel transactions
+**Transfer costs.** The new SPI path sends 150 pixel transactions
 per partial refresh instead of 2,400 when DMA is available. The payload
 stays at 120,000 bytes. The encoder uses 800 bytes of stack scratch
 instead of 100. The driver reserves an 800-byte internal transfer buffer
-instead of 64, plus IDF resources. Firmware and simulated results cannot
-establish the actual time saved, stack margin, battery cost or ghosting.
+instead of 64, plus IDF resources.
 
 ## Round 45 · Dictionaries
 
