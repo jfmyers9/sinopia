@@ -5,6 +5,8 @@
 #[path = "support/card.rs"]
 mod card;
 
+#[path = "x4_dictionary/bench.rs"]
+mod bench;
 #[path = "x4_dictionary/home.rs"]
 mod home;
 
@@ -457,9 +459,17 @@ fn daily_cancel_then_turn_immediately_and_resume_the_acknowledged_page() {
     assert_eq!(reader.app().session().displayed(), Some(following));
     assert_eq!(reader.app().session().tools().totals().turns, turns + 3);
 
+    // The second lookup uses only the definition and return frames.
+    daily_step(&mut reader, &mut panel, point(10, 400, 70), 1);
+    daily_step(&mut reader, &mut panel, point(110, 50, 600), 1);
+    daily_step(&mut reader, &mut panel, point(75, 120, 80), 1);
+    assert!(!reader.loading());
+    assert!(reader.app().frame().pixels() == reference.pixels());
+    daily_step(&mut reader, &mut panel, point(240, 400, 80), 1);
+    // A changed source must invalidate both warm and saved checkpoints.
+    install(&card, 130, BODY);
     // Deep sleep during a later lookup drops the job. Reopening must
     // restore the passage directly, with no stale definition on a poll.
-    daily_step(&mut reader, &mut panel, point(10, 400, 70), 1);
     daily_step(&mut reader, &mut panel, point(110, 50, 600), 1);
     daily_step(&mut reader, &mut panel, point(75, 120, 80), 1);
     daily_step(&mut reader, &mut panel, Poll, 0);
@@ -552,7 +562,8 @@ fn rejected_definition_preserves_the_last_acknowledged_passage_on_restart() {
     assert_eq!(retry.panel.last, page);
     assert_eq!(retry.session.tools().totals(), hidden);
     assert!(!retry.session.tools().active());
-    visit(&mut retry, GREEN, |reader| reader.lookup(3));
+    // Index validation finished before presentation failed. Reuse only the index.
+    visit(&mut retry, GREEN, |reader| reader.lookup(1));
 }
 
 #[test]
@@ -619,8 +630,7 @@ fn interrupted_validation_and_replacement_survive_cold_restarts() {
         let mut message = DictionaryOverlay::default();
         message.open_at(reader.session.reader(), 110, 50);
         message.message_at_selection(
-            "No dictionary installed.\n\nCopy matching .ifo, .idx and .dict files to the Sinopia folder. \
-            Choose a free name from dictionary, dictionary2, dictionary3 or dictionary4.",
+            "No dictionary installed.\n\nCopy a StarDict folder to /Sinopia/Dictionaries.",
         );
         reader.check_and_dismiss(message);
     });
@@ -660,4 +670,40 @@ fn interrupted_validation_and_replacement_survive_cold_restarts() {
     drop(reader);
     assert_eq!(assets(), repaired);
     assert_eq!(copies(&position), saved);
+}
+
+#[test]
+fn named_html_with_synonym_reopens_directly_and_keeps_the_page() {
+    let card = Card::new();
+    let mut reader = start(&card);
+    let state = card.0.join("Sinopia");
+    let named = state.join("Dictionaries/Marine");
+    fs::create_dir_all(&named).unwrap();
+    let body = "<p>The colour &amp; the buoy.</p>";
+    install(&card, 65, body);
+    // Use only the synonym for the selected word.
+    let info = fs::read_to_string(state.join("dictionary.ifo")).unwrap();
+    fs::write(
+        state.join("dictionary.ifo"),
+        info.replace("sequence=m", "sequence=h\nsynwordcount=1"),
+    )
+    .unwrap();
+    let mut idx = fs::read(state.join("dictionary.idx")).unwrap();
+    idx[64 * PADDING_BYTES..64 * PADDING_BYTES + 5].copy_from_slice(b"water");
+    fs::write(state.join("dictionary.idx"), idx).unwrap();
+    for ext in ["ifo", "idx", "dict"] {
+        fs::rename(
+            state.join(format!("dictionary.{ext}")),
+            named.join(format!("words.{ext}")),
+        )
+        .unwrap();
+    }
+    fs::write(named.join("words.syn"), b"green\0\0\0\0\x40").unwrap();
+    let expected = "The colour & the buoy.";
+    assert_eq!(reader.session.tools().dictionary_count().unwrap(), 1);
+    visit(&mut reader, GREEN, |reader| reader.lookup_body(2, expected));
+    visit(&mut reader, GREEN, |reader| reader.lookup_body(1, expected));
+    drop(reader);
+    let mut reader = Reader::boot(&card);
+    visit(&mut reader, GREEN, |reader| reader.lookup_body(1, expected));
 }

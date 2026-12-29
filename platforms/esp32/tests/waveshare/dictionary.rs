@@ -38,7 +38,12 @@ fn install(root: &Path, slot: &str, entries: [(&str, &str); 2]) {
     fs::write(base.with_extension("dict"), data).unwrap();
 }
 
-fn visit(sim: &mut Simulator<'_>, state: &Path, lookup: impl FnOnce(&mut Simulator<'_>)) {
+fn visit(
+    sim: &mut Simulator<'_>,
+    state: &Path,
+    publish_index: Option<u8>,
+    lookup: impl FnOnce(&mut Simulator<'_>),
+) {
     let pixels = sim.frame.pixels().as_ptr();
     let page = checksum(&sim.frame);
     let anchor = sim.session.screen().anchor();
@@ -59,7 +64,14 @@ fn visit(sim: &mut Simulator<'_>, state: &Path, lookup: impl FnOnce(&mut Simulat
     assert!(!sim.session.tools().loading());
     assert_eq!(sim.poll(), Change::None);
     assert_eq!(sim.session.tools().totals(), hidden);
-    assert_eq!(saves(state), before);
+    let mut after = saves(state);
+    if let Some(slot) = publish_index {
+        let cache = after
+            .remove(&state.join(format!("word-index-{slot}.bin")))
+            .unwrap();
+        assert!(cache.starts_with(b"SINOIDX1") && cache.len() < 128);
+    }
+    assert_eq!(after, before);
     assert_eq!(fs::read(position).unwrap(), saved);
     assert_eq!(sim.session.screen().anchor(), anchor);
     assert_eq!(sim.session.screen().settings(), settings);
@@ -113,12 +125,12 @@ fn lone_dictionary_cancels_between_batches_and_restarts_from_the_beginning() {
     let mut sim = Simulator::boot(&card);
     assert_eq!(sim.press(DOWN), Change::Turned);
     assert_eq!(sim.press(UP), Change::Turned);
-    visit(&mut sim, &state, |sim| {
+    visit(&mut sim, &state, None, |sim| {
         assert!(sim.session.tools().loading());
         assert_eq!(sim.poll(), Change::None);
         assert!(sim.session.tools().loading());
     });
-    visit(&mut sim, &state, |sim| {
+    visit(&mut sim, &state, Some(1), |sim| {
         validate(sim);
         definition(sim, 0, "The", "Article");
     });
@@ -149,12 +161,12 @@ fn dictionary_chooser_uses_the_second_sd_set_and_returns_to_the_selected_word() 
         assert_eq!(sim.press(Middle), Change::Redraw);
         assert!(sim.session.tools().loading());
     };
-    visit(&mut sim, &state, |sim| {
+    visit(&mut sim, &state, None, |sim| {
         choose_second(sim);
         assert_eq!(sim.poll(), Change::None);
         assert!(sim.session.tools().loading());
     });
-    visit(&mut sim, &state, |sim| {
+    visit(&mut sim, &state, Some(2), |sim| {
         choose_second(sim);
         validate(sim);
         let first = checksum(&sim.frame);
@@ -201,7 +213,7 @@ fn dictionary_matches_unicode_case_and_curly_apostrophe_in_an_sd_epub() {
     drop(words);
     let mut sim = Simulator::boot(&card);
     assert_eq!(sim.press(DOWN), Change::Turned);
-    visit(&mut sim, &state, |sim| {
+    visit(&mut sim, &state, None, |sim| {
         assert_eq!(sim.press(Middle), Change::Redraw);
         assert!(sim.session.tools().loading());
         assert_eq!(sim.poll(), Change::Redraw);

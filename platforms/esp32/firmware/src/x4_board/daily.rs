@@ -214,16 +214,18 @@ fn read(
     }
     let mut turns = 0_u8;
     let mut next_input = 0;
+    let mut index_pacer = input::IndexPacer::default();
     let mut idle_at = Some(panel.0.now_ms().saturating_add(500));
     loop {
         let serial = board.usb.wait(reader.usb_active());
-        if !serial {
+        let validating = reader.app().session().tools().loading();
+        if !serial && index_pacer.should_sleep(validating) {
             std::thread::sleep(std::time::Duration::from_millis(Buttons::POLL_MS));
         }
         let now = panel.0.now_ms();
-        // A USB interrupt may wake us several times per button interval.
+        // USB and validation can both advance several times per button interval.
         // Keep touch and the fallback key debouncer at their normal rate.
-        let fresh = if !serial || now >= next_input {
+        let fresh = if (!serial && !validating) || now >= next_input {
             next_input = now.saturating_add(Buttons::POLL_MS);
             if let Some(device) = &mut board.touch {
                 device.selecting = reader.selecting();
