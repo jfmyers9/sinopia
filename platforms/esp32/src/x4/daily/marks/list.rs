@@ -12,6 +12,7 @@ pub(super) struct List {
     filter: Filter,
     page: usize,
     pub(super) last: usize,
+    pub(super) held: bool,
 }
 
 fn bounds(i: usize) -> (usize, usize, usize, usize) {
@@ -145,6 +146,7 @@ impl Panel {
                     let Some(idx) = self.row_index(i) else {
                         return Action::None;
                     };
+                    self.list.held = true;
                     self.list.last = i;
                     return self.go(Page::Remove(idx), 6);
                 }

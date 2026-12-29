@@ -393,3 +393,51 @@ fn buttons_filter_page_cancel_and_remove_only_the_last_highlight() {
     assert_eq!(reader.app().session().displayed(), anchor);
     assert_eq!(reader.app().session().tools().totals().turns, 0);
 }
+
+#[test]
+fn long_chapter_heading_fits_detail_and_hold_cancel_restores_the_list() {
+    let card = card::Card::new();
+    let source = card.0.join("source.zip");
+    fs::write(&source, card::EPUB).unwrap();
+    card::rewrite_epub(
+        &source,
+        &card.0.join("long.epub"),
+        "The Harbour Bell",
+        "The Harbour Bell and a very long chapter heading with many words that overflow the display",
+    );
+    let mut panel = Panel::default();
+    let mut reader = boot(&card.0, &mut panel);
+    run(
+        &mut reader,
+        &mut panel,
+        &[SELECT, SELECT, SELECT, NEXT, SELECT, SELECT],
+    );
+    assert!(
+        reader
+            .app()
+            .session()
+            .reader()
+            .chapter_label(0)
+            .unwrap()
+            .len()
+            > 60
+    );
+    let anchor = reader.app().session().displayed();
+    let back = Input::Reader(Event::Button(Button::HoldMiddle));
+    run(
+        &mut reader,
+        &mut panel,
+        &[SELECT, NEXT, SELECT, tap(240, 307), back],
+    );
+    let list = panel.0;
+    send(
+        &mut reader,
+        &mut panel,
+        Input::Reader(Event::Touch(Gesture::Hold(240, 307))),
+    );
+    assert_ne!(list, panel.0);
+    send(&mut reader, &mut panel, SELECT);
+    assert_eq!(list, panel.0);
+    assert_eq!(stored(&card.0, &reader).entries().len(), 1);
+    assert_eq!(reader.app().session().displayed(), anchor);
+}

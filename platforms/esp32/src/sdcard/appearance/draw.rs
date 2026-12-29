@@ -259,7 +259,7 @@ impl Editor {
                 );
             }
             page.button(LEFT_BUTTON, "Cancel", false);
-            page.button(RIGHT_BUTTON, "Apply", true);
+            page.button(RIGHT_BUTTON, "Apply", self.focus != ShowPreview);
         }
         Ok(())
     }

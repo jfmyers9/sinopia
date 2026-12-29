@@ -40,6 +40,7 @@ enum Mode {
     Confirm(usize),
     Missing(usize),
     Notice(&'static str, Option<BookId>),
+    SectionError,
 }
 pub(super) struct Browser {
     mode: Mode,
@@ -123,6 +124,10 @@ impl Browser {
                 )?;
                 screen.button(Target::Dismiss, "Cancel", true)?;
             }
+            Mode::SectionError => {
+                screen.center(270, 29, "Cannot open section")?;
+                screen.button(Target::Cancel, "Home", true)?;
+            }
             Mode::Notice(message, id) => {
                 screen.center(270, 29, message)?;
                 if id.is_some() {
@@ -184,8 +189,9 @@ impl Browser {
                     self.mode = Mode::Confirm(i);
                 } else {
                     let path = core::mem::take(&mut self.entries[i].path);
+                    self.entries = Vec::new();
                     if self.history.enter(&path, i).is_err() {
-                        self.mode = Mode::Notice("Cannot open section", None);
+                        self.mode = Mode::SectionError;
                         self.focus = 0;
                         return Action::Redraw;
                     }
@@ -205,11 +211,17 @@ impl Browser {
                 self.mode = Mode::List;
                 return Action::Redraw;
             }
-            (Mode::List, Some(Target::Cancel)) => match self.history.back() {
-                Ok(Some(path)) => return Action::Get(path, false),
-                Ok(None) => return Action::Close,
-                Err(_) => self.mode = Mode::Notice("Cannot reopen section", None),
-            },
+            (Mode::List, Some(Target::Cancel)) => {
+                if !self.history.has_parent() {
+                    return Action::Close;
+                }
+                self.entries = Vec::new();
+                match self.history.back() {
+                    Ok(Some(path)) => return Action::Get(path, false),
+                    Ok(None) => return Action::Close,
+                    Err(_) => self.mode = Mode::SectionError,
+                }
+            }
             (_, Some(Target::Cancel)) => return Action::Close,
             _ => return Action::Idle,
         }

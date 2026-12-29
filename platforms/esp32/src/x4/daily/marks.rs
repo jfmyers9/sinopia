@@ -78,7 +78,15 @@ impl Panel {
         match self.page {
             Page::Detail(i) | Page::Remove(i) => {
                 let m = &entries[i];
-                screen.center(152, 26, &m.chapter_label(reader))?;
+                // EPUB headings can exceed the strict single-line sync label.
+                sinopia_core::controls::bookshelf::Labels::new(crate::x4::UI_FONT)?.line(
+                    screen.frame,
+                    26.,
+                    &m.chapter_label(reader),
+                    46..434,
+                    152,
+                    true,
+                );
                 screen.passage(262, &m.excerpt)?;
             }
             Page::Progress => {
@@ -190,6 +198,9 @@ impl Panel {
             Page::Main | Page::Progress => Action::Close,
             Page::Select(_) => self.go(Page::Main, 1),
             Page::Detail(_) => self.go(Page::Main, self.list.last),
+            Page::Remove(_) if core::mem::take(&mut self.list.held) => {
+                self.go(Page::Main, self.list.last)
+            }
             Page::Remove(i) => self.go(Page::Detail(i), 4),
         }
     }
