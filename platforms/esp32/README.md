@@ -613,6 +613,32 @@ cargo +esp build --locked --offline --release --features x4-fast
 cargo +esp build --locked --offline --release --features x4-connected
 ```
 
+### Page turn performance
+
+To measure on the host with a generated EPUB and temporary card, run
+
+```sh
+cargo test --locked --release -p sinopia-esp32 --features catalog --test x4_chapter_progress measure -- --ignored --nocapture --test-threads=1
+```
+
+`measure_chapters` covers 264 turns with the short and long chapters
+already indexed. Each turn includes the host save and a screen checksum.
+`measure_turn_stages` reports 48 additional turns. Each `STAGES` row
+gives the turn index, host step, isolated page paint and two QY plane
+scans in microseconds, then paint allocation count, peak live bytes
+during paint and CRCs for the text and displayed frame. Paint and scan
+are separate replays. Do not sum them with the step. Neither benchmark
+models panel waits, physical SD or driver allocations.
+
+On the reader, compare the same passages and type settings before and
+after a change. Record at least two full refresh cycles and separate
+partial and full results. Pair `X4 refresh` with the following `X4 step`
+for each turn. The step covers sampled input through post-display work,
+excluding key debounce. Transfer includes encoding and old-plane sync.
+Panel time includes power sequencing. Check image clarity, input count,
+save and resume, internal memory and minimum stack alongside latency.
+See [measurements](../../docs/parity.md#x4-pro-page-turn-performance).
+
 ### Hardware reference and limits
 
 The hardware reference is FreeInk SDK revision
@@ -630,15 +656,17 @@ or binary is linked.
   or disagreement stop before controller initialization.
 - After both probes and controller initialization, `x4-daily` hands the
   clock and data pins to [SPI2](firmware/src/x4_board/pins/spi.rs) at
-  16 MHz. The 100-byte row travels in two FIFO transfers of 64 and 36
-  bytes under one chip select. Only one transaction can be pending.
-  A timeout stops the write. Both daily profiles use SPI2. The other
-  physical profiles keep the software bus.
+  16 MHz. The driver requests DMA and sends eight 100-byte rows per
+  transaction. If initialization fails it tries the FIFO path before
+  any transmission, sending each row in two chunks of 64 and 36 bytes
+  under one chip select. Check `X4 SPI dma=true` at startup. Only one
+  transaction can be pending. A timeout stops the write. Other physical
+  profiles keep the software bus.
 - The drive profile uses S3 stock 26120701 settings, including the SDK's
   documented `0x14` VCOM fallback after power-on. This is a fixed profile,
   with no measurement, calibration lookup, custom waveform or NVS write.
   Do not select it for a panel requiring different calibration.
-- One 48,000-byte PSRAM framebuffer feeds the 100-byte row encoder.
+- One 48,000-byte PSRAM framebuffer feeds an eight-row encoder.
   The controller addresses 800 × 600. DTM2 receives portrait columns
   0 to 479, top pixel first, followed by 120 white rows. The old plane
   is 600 white rows for a full refresh. This rotates the initial

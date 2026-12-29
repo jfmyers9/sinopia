@@ -210,3 +210,47 @@ fn idle_count_uses_bounded_heap_and_preserves_the_page_save_and_turn_count() {
     assert_eq!(before[..body], after.pixels()[..body]);
     assert_ne!(before[body..], after.pixels()[body..]);
 }
+
+/// Time page painting independently of layout, SD saves and frame transfer.
+/// Include both controller planes, excluding SPI and panel waits.
+#[test]
+#[ignore = "release-mode page turn breakdown"]
+fn measure_turn_stages() {
+    use sinopia_core::{PixelFormat, View};
+    use sinopia_esp32::x4::panel::scan_qy;
+    let card = fixture(840);
+    let mut host = Device::default();
+    let mut panel = Device::default();
+    let mut reader = Reader::open(&card.0, &mut host).unwrap();
+    reader.start(&mut panel).unwrap();
+    for key in [SELECT, SELECT] {
+        send(&mut reader, &mut panel, &mut host, key);
+    }
+    let mut page = Frame::with_format(480, 800, PixelFormat::Mono1, 48000).unwrap();
+    for i in 0..48 {
+        let start = Instant::now();
+        send(&mut reader, &mut panel, &mut host, NEXT);
+        let step = start.elapsed().as_micros();
+        let book = reader.app().session().reader();
+        let start = Instant::now();
+        book.render(&mut page);
+        let paint = start.elapsed().as_micros();
+        let mem = allocation_counter::measure(|| book.render(&mut page));
+        let start = Instant::now();
+        for _ in 0..2 {
+            scan_qy::<()>(&page, |_, bytes| {
+                std::hint::black_box(bytes);
+                Ok(())
+            })
+            .unwrap();
+        }
+        let scan = start.elapsed().as_micros();
+        println!(
+            "STAGES {i} {step} {paint} {scan} {} {} {} {}",
+            mem.count_total,
+            mem.bytes_max,
+            checksum(&page),
+            panel.pixels
+        );
+    }
+}

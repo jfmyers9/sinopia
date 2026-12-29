@@ -1,5 +1,37 @@
 # Feature parity by platform
 
+## X4 Pro page turn performance
+
+Compared with `52a879c6` using the [release benchmarks](../platforms/esp32/README.md#page-turn-performance)
+on the same Mac. Times below are medians of host samples.
+
+| Work | Samples per build | Previous | Optimized |
+| --- | ---: | ---: | ---: |
+| Simulated reader step with host save | 264 | 12.006 ms | 10.921 ms |
+| Text paint alone | 48 | 1.530 ms | 0.382 ms |
+| Allocations during text paint | 48 | 3,378 | 293 |
+| Encode two QY planes without SPI | 48 | 0.191 ms | 0.087 ms |
+
+All 48 text and displayed frame checksum pairs matched. The fixture
+repeats paragraphs. Host timings vary with filesystem latency. The longest
+step in each run took 14.87 and 14.99 ms respectively. The temporary
+monochrome glyph cache increased median paint peak by 8,960 bytes.
+The overall peak during the long chapter test stayed at 1,171,554 Rust
+heap bytes. These counts exclude stack, allocator overhead and drivers.
+
+**Physical baseline.** In the [eight-turn trial](x4-trial.md#corrected-build--2e0e29f),
+the seven partial turns took a median 1,517 ms. The median turn by total
+duration included 372 ms before display, 265 ms of transfer, 773 ms of
+panel time and 106 ms after display, with millisecond rounding. That
+firmware predates the current typography and chapter footer.
+
+**Pending device check.** The new SPI path sends 150 pixel transactions
+per partial refresh instead of 2,400 when DMA is available. The payload
+stays at 120,000 bytes. The encoder uses 800 bytes of stack scratch
+instead of 100. The driver reserves an 800-byte internal transfer buffer
+instead of 64, plus IDF resources. Firmware and simulated results cannot
+establish the actual time saved, stack margin, battery cost or ghosting.
+
 ## Round 45 · Dictionaries
 
 The [round 45 plan](roadmap.md#round-45--full-featured-high-performance-dictionaries)
