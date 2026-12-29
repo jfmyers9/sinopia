@@ -350,3 +350,46 @@ fn swipe_and_hold_remove_only_the_filtered_highlight() {
     assert_eq!(r.app().session().displayed(), anchor);
     assert_eq!(r.app().session().tools().totals().turns, 0);
 }
+
+#[test]
+fn buttons_filter_page_cancel_and_remove_only_the_last_highlight() {
+    let card = card::Card::new();
+    let root = &card.0;
+    fs::write(root.join("clock.epub"), card::EPUB).unwrap();
+    let mut panel = Panel::default();
+    let mut reader = boot(root, &mut panel);
+    run(&mut reader, &mut panel, &[SELECT, SELECT]);
+    let anchor = reader.app().session().displayed();
+    let mut expected = passages::install(&root.join("Sinopia"), card::EPUB);
+
+    // Reader menu → saved passages → Highlights. The first page has four
+    // rows. Prev is disabled, so the fifth step reaches Next.
+    run(&mut reader, &mut panel, &[SELECT, NEXT, SELECT]);
+    run(&mut reader, &mut panel, &[NEXT, NEXT, NEXT, NEXT, SELECT]);
+    run(
+        &mut reader,
+        &mut panel,
+        &[NEXT, NEXT, NEXT, NEXT, NEXT, SELECT],
+    );
+    // Next focuses the first row. The third is the last highlight, which
+    // shares its anchor with a bookmark. Removing defaults to Cancel.
+    run(&mut reader, &mut panel, &[NEXT, NEXT, SELECT, NEXT, SELECT]);
+    let confirmation = panel.0;
+    send(&mut reader, &mut panel, SELECT);
+    assert_ne!(panel.0, confirmation);
+    assert_eq!(stored(root, &reader).entries(), expected);
+    send(&mut reader, &mut panel, SELECT);
+    assert_eq!(panel.0, confirmation);
+    run(&mut reader, &mut panel, &[NEXT, SELECT]);
+    assert!(reader.reading());
+    let removed = expected.pop().unwrap();
+    assert!(removed.end.is_some());
+    assert!(
+        expected
+            .iter()
+            .any(|m| m.start == removed.start && m.end.is_none())
+    );
+    assert_eq!(stored(root, &reader).entries(), expected);
+    assert_eq!(reader.app().session().displayed(), anchor);
+    assert_eq!(reader.app().session().tools().totals().turns, 0);
+}

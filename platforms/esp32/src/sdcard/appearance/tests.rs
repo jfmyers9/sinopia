@@ -742,3 +742,27 @@ fn preview_borrows_the_passage_and_page_keys_adjust_without_changing_focus() {
     editor.input(Event::Button(Button::Tools), &fonts);
     assert!(editor.focus == Type(Size));
 }
+
+#[test]
+fn preview_is_reachable_and_reversible_with_buttons_alone() {
+    let fonts = Fonts(FONT);
+    for book in [true, false] {
+        let original = sample(0);
+        let mut editor = Editor::new(original, book).with_usb(true);
+        // Five steps to book reset / USB, two to advanced settings, then
+        // pass each advanced field and the layout reset to reach Preview.
+        for _ in 0..(7 + ADVANCED.len() + 1) {
+            assert_eq!(
+                editor.input(Event::Button(Button::Tools), &fonts),
+                Action::Redraw
+            );
+        }
+        let mut press = |key| editor.input(Event::Button(key), &fonts);
+        assert_eq!(press(Button::Middle), Action::Redraw);
+        assert_eq!(press(Button::Page(Input::Next)), Action::Redraw);
+        assert_eq!(press(Button::Page(Input::Previous)), Action::Redraw);
+        assert_eq!(press(Button::Middle), Action::Redraw); // leave preview
+        assert_eq!(press(Button::Tools), Action::Redraw); // wrap to Size
+        assert_eq!(press(Button::Middle), Action::Apply(original));
+    }
+}
