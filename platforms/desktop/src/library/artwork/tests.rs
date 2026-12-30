@@ -1,4 +1,5 @@
 use super::*;
+use sinopia_device::artwork::{MAX_SIDE, dimensions};
 use sinopia_storage::FileReader;
 use std::{fs::File, path::Path};
 
@@ -32,11 +33,11 @@ fn x4_cover_downsamples_dimensions_even_when_encoded_bytes_already_fit() {
         assert!(png.len() <= x4_cover::MAX_BYTES);
         let raster = Raster::decode(&png).unwrap();
         assert_eq!(
-            (raster.width, raster.height, raster.channels),
+            (raster.width(), raster.height(), raster.channels()),
             (480, 640, 1)
         );
-        assert_eq!(raster.bytes[64 * 480], 0);
-        assert!(raster.bytes[576 * 480] >= 252);
+        assert_eq!(raster.bytes()[64 * 480], 0);
+        assert!(raster.bytes()[576 * 480] >= 252);
     }
 }
 
@@ -87,8 +88,8 @@ fn fractional_downsampling_conserves_fine_type_and_extreme_shapes() {
     // One thin black rule at the midpoint of a 385-pixel white stripe
     // contributes equally to the central pair of destination pixels.
     let mut raster = Raster::new(385, 1, 1).unwrap();
-    raster.bytes.fill(255);
-    raster.bytes[192] = 0;
+    raster.bytes_mut().fill(255);
+    raster.bytes_mut()[192] = 0;
     let art = raster.shrink().unwrap();
     assert_eq!((art.width, art.height), (384, 1));
     assert_eq!(

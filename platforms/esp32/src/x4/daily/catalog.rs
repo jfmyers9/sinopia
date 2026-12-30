@@ -9,8 +9,12 @@ use super::{
 };
 use crate::sdcard::import::Acquisition;
 use alloc::{boxed::Box, string::String, vec::Vec};
-use sinopia_core::{BookId, Input as Key};
-pub use sinopia_reader::opds::catalog::{Entry, parse};
+use sinopia_core::{BookId, Input as Key, touch::Direction};
+use sinopia_reader::opds::browse::{Page, Trail};
+pub use sinopia_reader::opds::{
+    catalog::{DEVICE_EPUB_BYTES, Entry, MAX_FEED_BYTES, ROOT, parse},
+    valid_basic_credentials,
+};
 use std::io;
 
 mod draw;
@@ -18,11 +22,9 @@ mod draw;
 #[cfg(all(test, not(target_os = "espidf")))]
 mod tests;
 
-const ROOT: &str = "/api/v1/opds";
 const ROWS: usize = 5;
 const PREV: Target = Target::Row(ROWS);
 const NEXT_PAGE: Target = Target::Row(ROWS + 1);
-const DEPTH: usize = 12;
 
 pub enum Reply {
     Feed(Box<connect::Form>, Vec<Entry>),
@@ -38,12 +40,13 @@ enum Mode {
     Confirm(usize),
     Missing(usize),
     Notice(&'static str, Option<BookId>),
+    SectionError,
 }
 pub(super) struct Browser {
     mode: Mode,
     form: Option<Box<connect::Form>>,
     entries: Vec<Entry>,
-    history: Vec<String>,
+    history: Trail,
     local: [Option<BookId>; ROWS],
     acquisition: Option<Acquisition>,
     top: usize,
@@ -61,6 +64,9 @@ enum Action {
 impl Browser {
     pub(super) fn loading(&self) -> bool {
         matches!(self.mode, Mode::Waiting(..))
+    }
+    fn page(&self) -> Page<ROWS> {
+        Page::new(self.entries.len(), self.top)
     }
     fn count(&self) -> usize {
         self.entries.len().saturating_sub(self.top).min(ROWS)
@@ -90,8 +96,8 @@ impl Browser {
         let confirm = matches!(self.mode, Mode::Confirm(_) | Mode::Notice(_, Some(_)));
         (0..rows)
             .map(Target::Row)
-            .chain((list && self.top > 0).then_some(PREV))
-            .chain((list && self.top + ROWS < self.entries.len()).then_some(NEXT_PAGE))
+            .chain((list && self.page().previous().is_some()).then_some(PREV))
+            .chain((list && self.page().next().is_some()).then_some(NEXT_PAGE))
             .chain((!known).then_some(Target::Cancel))
             .chain(confirm.then_some(Target::Confirm))
             .chain(retry.then_some(Target::Reader))
@@ -117,6 +123,10 @@ impl Browser {
                     },
                 )?;
                 screen.button(Target::Dismiss, "Cancel", true)?;
+            }
+            Mode::SectionError => {
+                screen.center(270, 29, "Cannot open section")?;
+                screen.button(Target::Cancel, "Home", true)?;
             }
             Mode::Notice(message, id) => {
                 screen.center(270, 29, message)?;
@@ -146,6 +156,14 @@ impl Browser {
                     target.contains(x, y)
                 }
             }),
+            Event::Touch(Gesture::Swipe(Direction::Left))
+                if self.targets().any(|t| t == NEXT_PAGE) =>
+            {
+                Some(NEXT_PAGE)
+            }
+            Event::Touch(Gesture::Swipe(Direction::Right)) if self.targets().any(|t| t == PREV) => {
+                Some(PREV)
+            }
             Event::Button(Button::HoldMiddle) => Some(Target::Cancel),
             Event::Button(Button::Middle) => self.targets().nth(self.focus),
             Event::Button(Button::Page(key)) => {
@@ -163,16 +181,19 @@ impl Browser {
             _ => None,
         };
         match (&self.mode, target) {
-            (Mode::List, Some(PREV)) => self.top -= ROWS,
-            (Mode::List, Some(NEXT_PAGE)) => self.top += ROWS,
+            (Mode::List, Some(PREV)) => self.top = self.page().previous().unwrap(),
+            (Mode::List, Some(NEXT_PAGE)) => self.top = self.page().next().unwrap(),
             (Mode::List, Some(Target::Row(row))) => {
                 let i = self.top + row;
                 if self.entries[i].epub {
                     self.mode = Mode::Confirm(i);
                 } else {
                     let path = core::mem::take(&mut self.entries[i].path);
-                    if self.history.len() == DEPTH {
-                        self.history.remove(1);
+                    self.entries = Vec::new();
+                    if self.history.enter(&path, i).is_err() {
+                        self.mode = Mode::SectionError;
+                        self.focus = 0;
+                        return Action::Redraw;
                     }
                     return Action::Get(path, false);
                 }
@@ -190,9 +211,16 @@ impl Browser {
                 self.mode = Mode::List;
                 return Action::Redraw;
             }
-            (Mode::List, Some(Target::Cancel)) if self.history.len() > 1 => {
-                self.history.pop();
-                return Action::Get(self.history.pop().unwrap(), false);
+            (Mode::List, Some(Target::Cancel)) => {
+                if !self.history.has_parent() {
+                    return Action::Close;
+                }
+                self.entries = Vec::new();
+                match self.history.back() {
+                    Ok(Some(path)) => return Action::Get(path, false),
+                    Ok(None) => return Action::Close,
+                    Err(_) => self.mode = Mode::SectionError,
+                }
             }
             (_, Some(Target::Cancel)) => return Action::Close,
             _ => return Action::Idle,
@@ -210,8 +238,8 @@ impl Reader<'_> {
         event: Event,
     ) -> Result<bool> {
         let overlay = self.overlay.as_mut().ok_or("missing catalog setup")?;
-        let mut history = Vec::new();
-        history.try_reserve_exact(DEPTH)?;
+        let mut history = Trail::default();
+        history.enter(ROOT, 0).map_err(|_| "cannot open catalog")?;
         let view = View::Catalog(Box::new(Browser {
             mode: Mode::List,
             form: None,
@@ -254,14 +282,6 @@ impl Reader<'_> {
             None
         };
         browser.entries = Vec::new();
-        if !epub {
-            // History preallocates DEPTH entries. Allocate path bytes only
-            // after releasing the old feed and fail before starting I/O.
-            let mut saved = String::new();
-            saved.try_reserve_exact(path.len())?;
-            saved.push_str(&path);
-            browser.history.push(saved);
-        }
         browser.focus = 0;
         browser.top = 0;
         browser.mode = Mode::Waiting(review::Pending::new(None, event), epub);
@@ -329,6 +349,9 @@ impl Reader<'_> {
                             );
                         }
                         browser.form = Some(form);
+                        let page = browser.history.page::<ROWS>(entries.len());
+                        browser.top = page.start;
+                        browser.focus = page.focus;
                         browser.entries = entries;
                         browser.identify(self.root);
                         browser.mode = Mode::List;

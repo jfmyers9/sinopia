@@ -306,7 +306,13 @@ pub(super) fn paint(
             }
         }
     }
-    Viewport { left, top, w, h }
+    Viewport {
+        left,
+        top,
+        w,
+        h,
+        frame_h: fh,
+    }
 }
 
 fn setting(prefs: &mut Preferences, action: &str, value: &str) -> bool {

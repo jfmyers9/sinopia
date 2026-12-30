@@ -16,11 +16,27 @@ pub(super) enum Items {
     Basic,
     Links,
     LinksAndReturn,
+    Connected(bool),
 }
 
 impl Items {
     fn labels(self) -> &'static [&'static str] {
         match self {
+            Self::Connected(false) => &[
+                "Statistics",
+                "Dictionary",
+                "Notes & links",
+                "BookOrbit",
+                "Back",
+            ],
+            Self::Connected(true) => &[
+                "Statistics",
+                "Dictionary",
+                "Notes & links",
+                "BookOrbit",
+                "Return to passage",
+                "Back",
+            ],
             Self::Basic => &["Statistics", "Dictionary", "Back"],
             Self::Links => &["Statistics", "Dictionary", "Notes & links", "Back"],
             Self::LinksAndReturn => &[
@@ -41,6 +57,7 @@ pub(super) enum Panel {
     #[default]
     Closed,
     Menu(usize, Items),
+    RequestOrbit,
     RequestLinks,
     RequestReturn,
     Statistics,
@@ -124,9 +141,12 @@ impl Panel {
             }
             (Self::Menu(0, _), Command::Select) => Self::Statistics,
             (Self::Menu(1, _), Command::Select) => Self::dictionary(lexicon),
-            (Self::Menu(2, Items::Links | Items::LinksAndReturn), Command::Select) => {
-                Self::RequestLinks
-            }
+            (
+                Self::Menu(2, Items::Links | Items::LinksAndReturn | Items::Connected(_)),
+                Command::Select,
+            ) => Self::RequestLinks,
+            (Self::Menu(3, Items::Connected(_)), Command::Select) => Self::RequestOrbit,
+            (Self::Menu(4, Items::Connected(true)), Command::Select) => Self::RequestReturn,
             (Self::Menu(3, Items::LinksAndReturn), Command::Select) => Self::RequestReturn,
             (Self::Choose(picker), key) => Self::selection(picker.command(key)),
             (Self::Statistics, Command::Down) => Self::Session,

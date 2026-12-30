@@ -379,6 +379,13 @@ on Home. The current book’s jacket uses its declared PNG or JPEG cover when
 it fits the [memory limits](../../docs/architecture.md#x4-pro-application).
 Other books use a monochrome illustration. Tap the reading totals for
 **Week**, **Month** and **Books**. Choose a day or title for details.
+Use the page keys to move the outline and Middle to inspect a day or
+book. Hold Middle to go back. The weekly bars and monthly underlines show
+time relative to the busiest day. Best streak counts consecutive days
+within the displayed period. The average excludes days without activity.
+Books reads three library files per page. Choose **Continue counting** to
+include another 16 history entries in the lifetime totals.
+
 Dated views use up to 64 days of UTC activity. If the clock is unavailable,
 **Books** still shows the saved per-book totals. Tap **Back** to return.
 Tap the jacket or **Continue reading**
@@ -388,13 +395,18 @@ to go back. On startup, an available saved book reopens directly.
 to choose **Cover list** (default, five books), **Cover grid** (four) or
 **Compact list** (eight). Below the title, choose a collection or file
 order. Tap **…**, hold a book or hold both page keys to open **Book details**. From there you can mark a favourite, change finished status, open saved passages or inspect the file.
-Choose **All books** to leave **Favourites** or **Finished**. The reader
+Choose **Continue reading** for the current book and books with saved
+positions. Marking a book finished removes it from this view without
+clearing the position. Choose **All books** to leave any collection. The reader
 remembers the layout and file order across sleep. A new Library
 opens on All books so a previous filter cannot hide new additions.
 The footer shows the current page and total. Each file gets its own slot,
 including copies that share a reading position. The list uses filenames
 to distinguish copies on the same page. Sorted views and collections
-cover up to 128 paths and 24 KiB of path names.
+cover up to 128 paths and 24 KiB of path names. File order folds ASCII
+case. Filtering checks at most five EPUBs per poll. Cancel between batches
+to keep the original shelf. The path limits apply per view and exclude
+ID tables, parser buffers and covers.
 Use card order for larger libraries. Cover layouts decode up to five jackets
 per page. A missing or oversized image gets a fallback.
 
@@ -429,8 +441,11 @@ Holding Next saves and holding Previous cancels.
 page** or **Highlight text**. Tap the first and last words on the page.
 Use the arrows beside **Start** and **End** to move either boundary by a
 word, then choose **Save**. With the side buttons, move by word and hold
-Next to select each endpoint. Filter the list by type and open an entry
-to jump or remove it. The two types share 32 local slots per book.
+Next to select each endpoint. **All**, **Bookmarks** and **Highlights**
+show separate counts. Swipe left or right or use **Next** and **Prev**
+to move four entries at a time. Open a row to jump or remove it. Holding
+a row goes directly to the removal prompt with **Cancel** selected.
+The two types share 32 local slots per book.
 
 **Reading footer.** Tap the footer for book progress, chapter shortcuts
 and Contents. The left count (`13 / 81`) shows the page and chapter total
@@ -456,7 +471,11 @@ display accepts it and leaves the page-turn count alone.
 
 **Reading defaults.** Choose **Home → Settings → Reading defaults** for
 the page mode, font, size, margins, line gap and left or justified alignment.
-The sample changes as you edit. Choose **Preview** for a full page.
+The sample changes as you edit. **Preview** uses a sample for defaults and
+the current passage for a book. Tap **−** or **+** or use the page keys
+to adjust size in the preview. **Back** returns to the draft. With buttons,
+cycle past the advanced reset to **Preview**, then hold Next to open it.
+Hold Next again to return.
 **Book page** shows the footer by default. **Quiet page** hides it and
 extends your usual tap zones to the bottom edge. Both modes keep the
 same line breaks and reserve room for the highlight controls. In Quiet page, tap the center to see the current chapter and percentage.

@@ -24,7 +24,7 @@ LOCAL = {
     "sinopia": {"sinopia-device", "sinopia-appkit", "sinopia-core", "sinopia-fonts", "sinopia-reader", "sinopia-statistics", "sinopia-storage", "sinopia-kosync"},
     "sinopia-web": {"sinopia-core", "sinopia-fonts", "sinopia-reader", "sinopia-statistics", "sinopia-storage"},
     "sinopia-esp32": {"sinopia-core", "sinopia-fonts", "sinopia-reader", "sinopia-storage", "sinopia-device"},
-    "sinopia-kindle": {"sinopia-core", "sinopia-reader", "sinopia-storage", "sinopia-device"},
+    "sinopia-kindle": {"sinopia-kosync", "sinopia-core", "sinopia-reader", "sinopia-storage", "sinopia-device"},
     "sinopia-s3": {"sinopia-core", "sinopia-esp32", "sinopia-kosync"},
     "sinopia-probe": {"sinopia-core"},
     "sinopia-kosync": {"sinopia-core", "sinopia-reader"},
@@ -46,9 +46,9 @@ EXTERNAL = {
     "sinopia-reader": {"xmlparser"},
     "sinopia-statistics": {"crc32fast"},
     "sinopia-storage": {"wasm-bindgen"},
-    "sinopia-device": set(),
+    "sinopia-device": {"png", "zune-jpeg"},
     "sinopia-esp32": {"crc32fast", "zune-jpeg", "png", "qrcodegen-no-heap"},
-    "sinopia-kindle": set(),
+    "sinopia-kindle": {"ureq", "base64"},
 }
 
 
@@ -79,15 +79,18 @@ def check_package(package, paths):
         if name == "sinopia-esp32" and target == "qrcodegen-no-heap":
             if not dep.get("optional") or dep.get("uses_default_features", True):
                 yield "sinopia-esp32: keep QR rendering optional and no_std"
-        if name == "sinopia-esp32" and target in ("zune-jpeg", "png"):
+        if name in ("sinopia-esp32", "sinopia-device") and target in ("zune-jpeg", "png"):
             if not dep.get("optional") or dep.get("uses_default_features", True):
-                yield "sinopia-esp32: keep cover decoding optional without SIMD or std defaults"
+                yield f"{name}: keep cover decoding optional without SIMD or std defaults"
         if name == "sinopia-core" and target == "unicode-normalization":
             if not dep.get("optional") or dep.get("uses_default_features", True):
                 yield "sinopia-core: keep Unicode Find optional and no_std"
         if name == "sinopia-reader" and target == "xmlparser":
             if not dep.get("optional") or dep.get("uses_default_features", True):
                 yield "sinopia-reader: keep OPDS Atom parsing opt-in and no_std"
+        if name == "sinopia-kindle" and target in ("sinopia-kosync", "ureq", "base64"):
+            if not dep.get("optional") or (target != "sinopia-kosync" and dep.get("uses_default_features", True)):
+                yield "sinopia-kindle: keep BookOrbit transport opt-in and disable external defaults"
         if name == "sinopia-s3" and target == "sinopia-kosync":
             if not dep.get("optional") or package["features"].get("default"):
                 yield "sinopia-s3: keep the BookOrbit adapter opt-in"
@@ -118,6 +121,10 @@ def check_package(package, paths):
                 yield f"{edge}: forbidden dependency"
         elif target in LOCAL or target.startswith("sinopia-"):
             yield f"{edge}: use a reviewed local path dependency"
+        elif name == "sinopia-kindle" and target == "evdev":
+            if (kind != "dev" or dep.get("uses_default_features", True)
+                    or dep.get("target") != 'cfg(all(target_os = "linux", target_arch = "arm"))'):
+                yield f"{edge}: evdev belongs only in the ARM Linux device example"
         elif name == "sinopia-esp32" and target == "allocation-counter":
             if kind != "dev" or dep.get("target") != 'cfg(not(target_os = "espidf"))':
                 yield f"{edge}: allocation counting belongs only in host tests"

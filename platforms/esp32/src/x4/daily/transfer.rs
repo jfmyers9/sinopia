@@ -176,6 +176,11 @@ impl Menu {
             if confirming {
                 continue;
             }
+            if let Some(point) = p {
+                let width = r - l;
+                page.bar(l, 488, width, 2);
+                page.bar(l, 484, width * usize::from(point.percent) / 100, 10);
+            }
             for x in [l, r - 2] {
                 page.bar(x, 276, 2, 176);
             }
@@ -220,6 +225,11 @@ impl Menu {
         if self.targets().len() == 1 {
             page.center(320, 28, "Check progress again.")?;
         } else {
+            if self.result != Outcome::Missing {
+                page.center(168, 30, "Choose a position to keep")?;
+                page.center(563, 24, "Percentages are approximate.")?;
+                page.center(609, 24, "Confirm on the next screen.")?;
+            }
             self.positions(&mut page, Some(selected))?;
         }
         page.button(Target::Cancel, "Cancel", selected == Target::Cancel)

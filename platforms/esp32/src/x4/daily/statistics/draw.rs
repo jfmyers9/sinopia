@@ -15,17 +15,20 @@ impl Panel {
             .line(p.frame, 40., "Reading stats", 146..462, 40, false);
         if let Some(Key::Book(i)) = self.selected {
             let b = self.books.as_ref().ok_or("missing books")?;
-            let book = &b.shelf.as_ref().ok_or("missing shelf")?.books()[i];
-            let row = &b.rows[i];
+            let window = b.window.as_ref().ok_or("missing shelf")?;
+            let book = &window.shelf.books()[i];
+            let row = &window.rows[i];
             p.serif.line(p.frame, 37., &book.title, 26..454, 160, true);
             p.sans.line(p.frame, 27., &book.author, 26..454, 210, true);
             p.metrics(&row.time, "Page turns", &row.turns, 300);
             p.row("Sessions", &row.sessions, 460);
+            p.row("Avg. session", &row.average, 525);
             return Ok(());
         }
         if let Some(Key::Day(i)) = self.selected {
             let period = self.period.as_ref().ok_or("missing period")?;
             let day = period.days[i];
+            let stats = period.summary();
             let title = if self.tab == Tab::Month {
                 format!("{} · {}", period.title, i + 1)
             } else {
@@ -38,6 +41,19 @@ impl Panel {
                 &day.turns.to_string(),
                 300,
             );
+            let width = stats.bar(day.active_ms, 432);
+            p.bar(24, 431, 432, 2);
+            p.bar(24, 425, width, 14);
+            p.row("Busiest day", &duration(stats.peak_ms), 513);
+            p.row(
+                "Avg. read day",
+                &stats
+                    .average_reading_day_ms()
+                    .map_or_else(|| "—".into(), duration),
+                575,
+            );
+            p.sans
+                .line(p.frame, 23., "Within this period · UTC", 24..456, 664, true);
             return Ok(());
         }
         for (i, (tab, name)) in [
@@ -83,7 +99,7 @@ impl Panel {
     }
 }
 
-const WEEK: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+use sinopia_device::activity::calendar::WEEKDAYS as WEEK;
 
 struct Paint<'a> {
     frame: &'a mut Frame,
@@ -141,17 +157,18 @@ impl Paint<'_> {
             self.sans
                 .line(self.frame, 26., "Totals unavailable", 26..454, 248, true);
         }
-        let Some(shelf) = &b.shelf else {
+        let Some(window) = &b.window else {
             self.sans
                 .line(self.frame, 29., "Library unavailable", 24..456, 451, true);
             return;
         };
+        let shelf = &window.shelf;
         if shelf.books().is_empty() {
             self.sans
                 .line(self.frame, 29., "No books", 24..456, 451, true);
             return;
         }
-        for (i, (book, row)) in shelf.books().iter().zip(&b.rows).enumerate() {
+        for (i, (book, row)) in shelf.books().iter().zip(&window.rows).enumerate() {
             let y = 300 + i * 105;
             self.bar(24, y, 432, 1);
             if self.focus == Some(Key::Book(i)) {
@@ -176,37 +193,12 @@ impl Paint<'_> {
     fn calendar(&mut self, p: &Period, tab: Tab) {
         self.serif
             .line(self.frame, 31., &p.title, 110..370, 188, true);
-        let mut time = 0u64;
-        let mut turns = 0u64;
-        let (mut days, mut run, mut best) = (0, 0, 0);
-        for day in &p.days {
-            time = time.saturating_add(day.active_ms);
-            turns = turns.saturating_add(day.turns);
-            if day.read() {
-                days += 1;
-                run += 1;
-                best = best.max(run);
-            } else {
-                run = 0;
-            }
-        }
-        let metric = if tab == Tab::Month {
-            ("Days read", days.to_string())
-        } else {
-            (
-                "Best streak",
-                format!("{best} {}", if best == 1 { "day" } else { "days" }),
-            )
-        };
+        let stats = p.summary();
+        let days = stats.days_read;
         self.metrics(
-            if days == 0 {
-                "—".into()
-            } else {
-                duration(time)
-            }
-            .as_str(),
-            metric.0,
-            &metric.1,
+            &duration(stats.active_ms),
+            "Days read",
+            &format!("{days} / {}", p.days.len()),
             228,
         );
         if days == 0 {
@@ -215,21 +207,10 @@ impl Paint<'_> {
             return;
         }
         if tab == Tab::Week {
-            let max = p
-                .days
-                .iter()
-                .map(|d| d.active_ms)
-                .max()
-                .unwrap_or_default()
-                .max(1000);
             for (i, day) in p.days.iter().enumerate() {
                 let x = 24 + i * 62;
-                let h = (day.active_ms as u128 * 114 / max as u128) as usize;
-                let label = if day.active_ms < 60000 {
-                    duration(day.active_ms)
-                } else {
-                    format!("{}m", day.active_ms / 60000)
-                };
+                let h = stats.bar(day.active_ms, 114);
+                let label = day.bar_label();
                 if day.read() {
                     self.bar(x + 14, 482 - h.max(3), 32, h.max(3));
                     self.sans
@@ -244,7 +225,13 @@ impl Paint<'_> {
                     self.outline(x, 337, 60, 194);
                 }
             }
-            self.row("Days read", &format!("{days} of 7"), 576);
+            self.row(
+                "Avg. read day",
+                &stats
+                    .average_reading_day_ms()
+                    .map_or_else(|| "—".into(), duration),
+                576,
+            );
         } else {
             for (i, name) in WEEK.iter().enumerate() {
                 let x = 24 + i * 62;
@@ -263,7 +250,8 @@ impl Paint<'_> {
                     true,
                 );
                 if day.read() {
-                    self.bar(x + 14, y + 32, 32, 4);
+                    let width = stats.bar(day.active_ms, 40).max(6);
+                    self.bar(x + (60 - width) / 2, y + 32, width, 4);
                 }
                 if p.today == Some(i) {
                     self.outline(x + 6, y, 48, 39);
@@ -273,6 +261,15 @@ impl Paint<'_> {
                 }
             }
         }
-        self.row("Page turns", &turns.to_string(), 645);
+        self.row("Page turns", &stats.turns.to_string(), 645);
+        self.row("Best streak", &stats.streak_label(), 708);
+        self.sans.line(
+            self.frame,
+            22.,
+            "Select a day for details · UTC",
+            20..460,
+            766,
+            true,
+        );
     }
 }

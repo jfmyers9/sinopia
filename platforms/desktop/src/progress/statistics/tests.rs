@@ -364,6 +364,52 @@ fn summary_is_modal_pauses_reading_and_restores_both_mono1_orientations() {
 }
 
 #[test]
+fn dashboard_mouse_and_keyboard_share_session_state_at_both_scales() {
+    use crate::window::{handle_key, window_click};
+    use winit::keyboard::{Key, NamedKey};
+    for scale in [1u16, 2] {
+        let f = Fixture::new();
+        let initial = Frame::new(640, 860, 640 * 860).unwrap();
+        let mut view = f.open(TEXT, &initial);
+        let frame = Frame::new(
+            760 * scale,
+            664 * scale,
+            760 * 664 * usize::from(scale).pow(2),
+        )
+        .unwrap();
+        let window = (usize::from(1040 * scale), usize::from(700 * scale));
+        assert!(view.resize(&frame, 100 * scale));
+        let anchor = view.screen.anchor();
+        assert_eq!(
+            handle_key(&mut view, &Key::Character("s".into()), &frame),
+            Change::Opened
+        );
+        let book = view.statistics_title().unwrap();
+        assert_eq!(
+            window_click(&mut view, &frame, window, 935 * scale, 142 * scale),
+            Change::Redraw
+        );
+        assert_ne!(view.statistics_title().unwrap(), book);
+        assert_eq!(
+            handle_key(&mut view, &Key::Named(NamedKey::ArrowUp), &frame),
+            Change::Redraw
+        );
+        assert_eq!(view.statistics_title().unwrap(), book);
+        assert_eq!(
+            window_click(&mut view, &frame, window, 960 * scale, 40 * scale),
+            Change::Closed
+        );
+        assert_eq!(view.screen.anchor(), anchor);
+        assert_eq!(
+            window_click(&mut view, &frame, window, 960 * scale, 40 * scale),
+            Change::None
+        );
+        assert_eq!(view.screen.anchor(), anchor);
+        view.lifecycle(Cause::Close);
+    }
+}
+
+#[test]
 fn desktop_statistics_key_opens_and_dismisses_only_the_active_book_summary() {
     use crate::window::handle_key;
     use winit::keyboard::{Key, NamedKey};

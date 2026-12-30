@@ -26,12 +26,28 @@ for parity tests through explicit dev dependencies. Keep shared assets
 outside platform trees. When releasing the desktop package, publish
 the matching font package first.
 
+Desktop windows and Kindle filesystem builds enable `sinopia-device/covers`
+for bounded PNG and JPEG decoding and area sampling. The X4 keeps its own
+smaller decoder budget. Neither codec is a default device dependency.
+
 The desktop `window` feature uses `sinopia-device` for its shared, bounded
 filesystem annotation store and `arboard` for text-only clipboard writes.
 Both dependencies stay out of headless exports. Search, word boundaries
 and byte ranges live in core. The reader keeps a fixed trail of 32 jumps.
 Desktop emits a Jump and saves only after a successful change of passage.
 Closing the panel then resumes the reading clock.
+
+The [saved passage filters](../crates/sinopia-device/src/annotations/list.rs)
+borrow the ordered annotation store or the desktop notebook. Each filtered
+row carries its original store index. A bookmark and a highlight can share
+an anchor. Editing, opening and removal all resolve the same row. The
+[common scenario](../tests/conformance/passages.rs) exercises that distinction
+on all three readers. Counts and page selection scan at most 32 device
+records or 4,096 desktop entries per pass. There is no second index or
+copy of the excerpts. Each action completes in memory before the next input.
+Desktop retains private notes, colors and full quotes in the notebook.
+Both touch readers convert page-relative selection endpoints to checked
+chapter offsets together before saving.
 
 The Desktop window also enables the existing optional `tempfile`
 dependency for offline EPUB delivery. It stages one file beside its
@@ -1007,7 +1023,10 @@ customized, they remain at their chosen pixel values.
 After presenting a changed layout the host saves the legacy size, then
 a [supplementary record](../crates/sinopia-device/src/typography/records.rs)
 under `typography/<BookId>.txt`. It holds the book ID, stable face key,
-size, margin, line gap and checksum in at most 52 bytes. Each file has
+size, margin, line gap and checksum. Basic records fit in 52 bytes.
+Extended layout records take 64 bytes. Version 2 uses one byte per basic
+setting. Version 3 uses a shorter built-in face key to fit 16-bit settings
+when one exceeds 255 pixels. Readers still accept versions 1 and 2. Each file has
 its own backup. The two writes are separate. An interruption can leave
 only the new size. If the supplementary record is missing or its size
 disagrees, the legacy size wins with Serif and proportional spacing.
@@ -1085,6 +1104,17 @@ runs. This uses the existing line and glyph metrics. It does not build a
 per-word index or scan the entire chapter. The Web adapter supplies the
 same coordinates through WASM. Physical touch controllers, calibration
 and board interrupts remain separate host work.
+
+The [dictionary view](../crates/sinopia-core/src/dictionary/view.rs)
+borrows the word and its context from that page. Hosts supply the line
+measurement, wrap width and visible row count. Compact and native views
+checkpoint visited page starts as byte offsets, up to 4,096 offsets (16 KiB).
+Drawing and turning normally measure only the current page. If allocation
+fails or the cap is reached, wrapping resumes from the last checkpoint.
+Changing layout resets the checkpoints. Paging incurs no file reads. The desktop source list and Paperwhite tabs reuse the selected
+range when restarting lookup. Paperwhite and X4 Pro share the slot snapshot,
+index lifetime and validated word selection for a highlight draft. Passing
+that draft to the editor keeps the reading clock paused until dismissal.
 
 ## Interactive device simulation
 
@@ -1430,11 +1460,14 @@ book ID after successful presentation. The portable adapter still builds
 without filesystem support. See the [simulator guide](../platforms/kindle/README.md)
 for controls and on-device prerequisites.
 
-The [optional foreground executable](../platforms/kindle/device/README.md)
-maps ARM32 evdev contacts to the same input interface. It streams a Gray8
-frame to an installed FBInk CLI and waits for success before acknowledging
-presentation. The launcher must provide exclusive foreground access and
-restore the system UI. The host tests use a simulated helper and touch stream.
+The [foreground executable](../platforms/kindle/device/README.md)
+maps ARM32 evdev contacts to the same input interface. The external
+launcher path streams Gray8 to FBInk. The PW5 KMC path uses the installed
+KOReader FBInk for detection and refresh and writes visible rows to
+`/dev/fb0`. Both wait for helper success before acknowledging presentation.
+Only the ARM Linux example needs the `evdev` dev dependency for touchscreen
+capability queries and exclusive access. The KMC script handles GUI stop
+and recovery. Host tests simulate the services, display and input stream.
 
 ## ESP32-S3 adapter
 

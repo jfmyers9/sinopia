@@ -106,7 +106,8 @@ impl Tools {
             };
             if panel == Panel::Marks && n > 0 {
                 let status = format!(
-                    "{} / {n}   ·   {} / 32 for exchange",
+                    "{}  {} / {n}   ·   {} / 32 for exchange",
+                    self.filter.label(),
                     index + 1,
                     self.marks.shared_count()
                 );
@@ -117,10 +118,10 @@ impl Tools {
                 label(frame, &text, u, 4 * u, 5 * u / 4, edge);
             }
             if n == 0 {
-                label(frame, "Press B to bookmark your place.", u, 7 * u, u, edge);
+                label(frame, self.filter.empty(), u, 7 * u, u, edge);
                 label(
                     frame,
-                    "Select text and press H to highlight.",
+                    "Tab changes filter. Esc returns to the book.",
                     u,
                     9 * u,
                     u,
@@ -128,6 +129,10 @@ impl Tools {
                 );
             }
         }
+        let mut saved = self
+            .filter
+            .rows(self.marks.entries())
+            .skip(if panel == Panel::Remove { index } else { first });
         for i in first..(first + rows).min(n) {
             if panel == Panel::Remove && i != index {
                 continue;
@@ -137,20 +142,20 @@ impl Tools {
             } else {
                 7 * u + (i - first) * 5 * u
             };
-            let (kind, start, excerpt) = if self.editing() {
+            let entry = if self.editing() {
+                None
+            } else {
+                saved.next().map(|(_, entry)| entry)
+            };
+            let (kind, start, excerpt) = if let Some(entry) = entry {
+                (
+                    entry.mark.kind(),
+                    entry.mark.start,
+                    entry.mark.excerpt.as_str(),
+                )
+            } else {
                 let hit = &self.find.hits()[i];
                 ("Match", hit.start, hit.excerpt.as_str())
-            } else {
-                let mark = &self.marks.entries()[i].mark;
-                (
-                    if mark.end.is_some() {
-                        "Highlight"
-                    } else {
-                        "Bookmark"
-                    },
-                    mark.start,
-                    mark.excerpt.as_str(),
-                )
             };
             let ordinal = if self.editing() {
                 self.find.base + i + 1
@@ -161,8 +166,7 @@ impl Tools {
             if let Some(chapter) = start.chapter {
                 title.push_str(&format!("   ·   Chapter {}", u64::from(chapter) + 1));
             }
-            if !self.editing() {
-                let row = &self.marks.entries()[i];
+            if let Some(row) = entry {
                 let scope = if row.shared { "Exchange" } else { "Local" };
                 title.push_str(&format!("   ·   {}   ·   {scope}", row.color.label()));
             }
@@ -182,8 +186,10 @@ impl Tools {
             draw(
                 frame,
                 SERIF,
-                if !self.editing() && !self.marks.entries()[i].note.is_empty() {
-                    &self.marks.entries()[i].note
+                if let Some(row) = entry
+                    && !row.note.is_empty()
+                {
+                    &row.note
                 } else {
                     excerpt[len..].trim_start()
                 },

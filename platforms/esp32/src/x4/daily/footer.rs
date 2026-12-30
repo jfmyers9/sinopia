@@ -103,11 +103,7 @@ fn draw_status(
     stamp(frame, &mut strip, LEFT, TEXT_Y, 19, &pages, Align::Left)?;
 
     // Center: whole-book percentage.
-    let percent = if permille == 1000 {
-        100
-    } else {
-        ((permille + 5) / 10).min(99)
-    };
+    let percent = sinopia_core::controls::book_percent(progress.book_permille);
     let pct = format!("{percent}%");
     stamp(frame, &mut strip, 240, TEXT_Y, 19, &pct, Align::Center)?;
 

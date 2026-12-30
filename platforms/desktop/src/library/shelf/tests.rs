@@ -549,3 +549,137 @@ fn accessibility_book_search_contents_note_and_export() {
     assert_eq!(app.accessible_page(&frame).context, "lookup");
     press(&mut app, "Close");
 }
+
+#[test]
+fn wide_inspector_uses_keyboard_focus_and_shared_book_actions() {
+    let temp = LibraryDir::new();
+    fs::write(temp.books().join("clock.epub"), EPUB).unwrap();
+    fs::write(temp.books().join("story.txt"), TEXT).unwrap();
+    let mut app = temp.browser();
+    let frame = Frame::new(1200, 800, 960000).unwrap();
+    app.layout_shelf(&frame, 100);
+    settle(&mut app, &frame);
+    let mut old = render(&app, &frame);
+    let tap = |s: &Shelf, hit| {
+        let r = s
+            .hits
+            .borrow()
+            .iter()
+            .find(|(_, target)| *target == hit)
+            .unwrap()
+            .0;
+        assert!(matches!(hit, Hit::Inspect(_)) || (r.0 >= 896 && r.1 + r.3 < 756));
+        Gesture::Tap((r.0 + r.2 / 2) as u16, (r.1 + r.3 / 2) as u16)
+    };
+    app.command(Right, &frame);
+    let selected = app.catalog.selected().unwrap().locations[0].clone();
+    let next = render(&app, &frame);
+    assert!(
+        old.as_chunks::<1200>()
+            .0
+            .iter()
+            .zip(next.as_chunks::<1200>().0)
+            .any(|(a, b)| a[896..] != b[896..])
+    );
+    app.touch(tap(&app.shelf, Hit::Inspect(0)), &frame);
+    assert_ne!(selected, app.catalog.selected().unwrap().locations[0]);
+    render(&app, &frame);
+    app.touch(tap(&app.shelf, Hit::Inspect(1)), &frame);
+    assert_eq!(selected, app.catalog.selected().unwrap().locations[0]);
+    render(&app, &frame);
+    app.touch(tap(&app.shelf, Hit::ToggleFavourite), &frame);
+    assert!(app.catalog.is_favourite(app.catalog.selected().unwrap()));
+    assert!(app.reader.is_none());
+    render(&app, &frame);
+    app.touch(tap(&app.shelf, Hit::ReadSelected), &frame);
+    assert!(app.reader.is_some());
+    assert_eq!(app.command(Right, &frame), Change::Turned);
+    app.command(Back, &frame);
+    app.shortcut(Shortcut::Continue, &frame);
+    settle(&mut app, &frame);
+    assert_eq!(app.catalog.selected().unwrap().locations[0], selected);
+    old = render(&app, &frame);
+    app.touch(tap(&app.shelf, Hit::ToggleFinished), &frame);
+    assert_eq!(app.catalog.len(), 0);
+    assert!(old != render(&app, &frame));
+    app.shelf_hit(Hit::Finished, &frame);
+    assert_eq!(app.catalog.selected().unwrap().locations[0], selected);
+    assert!(app.catalog.is_favourite(app.catalog.selected().unwrap()));
+    let narrow = Frame::new(640, 800, 512000).unwrap();
+    app.layout_shelf(&narrow, 100);
+    render(&app, &narrow);
+    assert!(
+        app.shelf
+            .hits
+            .borrow()
+            .iter()
+            .all(|(_, h)| *h != Hit::ReadSelected)
+    );
+}
+
+#[test]
+fn statistics_chart_and_session_tabs_leave_the_reader_and_library_in_place() {
+    let temp = LibraryDir::new();
+    fs::write(temp.books().join("sample.epub"), EPUB).unwrap();
+    let mut app = temp.browser();
+    let frame = Frame::new(1100, 730, 803000).unwrap();
+    app.layout_shelf(&frame, 100);
+    settle(&mut app, &frame);
+    let selected = app.catalog.selected().unwrap().locations.clone();
+    app.command(Select, &frame);
+    assert_eq!(app.command(Right, &frame), Change::Turned);
+    let position = app.reading_status().unwrap().book_permille;
+    assert_eq!(app.shortcut(Shortcut::Statistics, &frame), Change::Opened);
+    let book = render(&app, &frame);
+    let tap = Gesture::Tap;
+    assert_eq!(app.touch(tap(998, 145), &frame), Change::Redraw);
+    assert!(app.statistics_title().unwrap().contains("This session  •"));
+    assert_ne!(render(&app, &frame), book);
+    assert_eq!(app.touch(tap(804, 145), &frame), Change::Redraw);
+    assert_eq!(render(&app, &frame), book);
+    assert_eq!(app.touch(tap(994, 42), &frame), Change::Closed);
+    assert_eq!(app.reading_status().unwrap().book_permille, position);
+    app.command(Back, &frame);
+    settle(&mut app, &frame);
+    render(&app, &frame);
+    assert_eq!(app.touch(tap(858, 28), &frame), Change::Opened);
+    settle(&mut app, &frame);
+    let original = render(&app, &frame);
+    assert!(app.statistics_title().unwrap().contains("Page turns   1"));
+    if !app
+        .statistics_title()
+        .unwrap()
+        .contains("Local date unavailable")
+    {
+        assert_eq!(app.command(Left, &frame), Change::Redraw);
+        assert_ne!(render(&app, &frame), original);
+        assert_eq!(app.touch(tap(668, 325), &frame), Change::Redraw);
+        assert_eq!(render(&app, &frame), original);
+    }
+    // A declined resize keeps the old frame, but the dashboard covers
+    // the full window. The back button is beyond the old right edge.
+    assert_eq!(
+        crate::window::window_click(&mut app, &frame, (1460, 780), 1300, 42),
+        Change::Closed
+    );
+    assert_eq!(app.catalog.selected().unwrap().locations, selected);
+}
+
+#[cfg(feature = "networking")]
+#[test]
+fn catalog_and_sync_header_buttons_open_the_same_panels_as_shortcuts() {
+    let temp = LibraryDir::new();
+    fs::write(temp.books().join("sample.epub"), EPUB).unwrap();
+    let frame = Frame::new(1000, 720, 720000).unwrap();
+    let mut app = temp.browser();
+    app.layout_shelf(&frame, 100);
+    settle(&mut app, &frame);
+    for (x, shortcut) in [(590, Shortcut::Opds), (685, Shortcut::Sync)] {
+        render(&app, &frame);
+        assert_eq!(app.touch(Gesture::Tap(x, 28), &frame), Change::Opened);
+        assert!(app.service_title().is_some());
+        render(&app, &frame);
+        assert_eq!(app.shortcut(shortcut, &frame), Change::Closed);
+        assert!(app.service_title().is_none());
+    }
+}

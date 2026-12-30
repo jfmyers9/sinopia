@@ -1,8 +1,82 @@
 # Paperwhite reader
 
-For an existing, compatible foreground launcher, see the
-[experimental Kindle build and staging guide](device/README.md).
+For a PW5 with KMC and KOReader, see the [no-framework package](device/PW5.md).
+The [build and staging guide](device/README.md) also covers an external
+foreground launcher on PW5 and PW6.
 The normal adapter and offline verifier require no device.
+
+## Connected PW5 package
+
+The no-framework package enables [BookOrbit and powerd](device/PW5.md#sleep-and-wake).
+The optional `bookorbit` feature keeps HTTP, rustls, Basic authentication
+and the host KOSync client out of the base adapter and offline firmware.
+The X4 Pro and PW5 share the OPDS parser, bounded body reader, EPUB validation,
+exact KOSync review, wall-clock check and verified publication. Desktop shares
+the HTTPS hostname policy. Kindle owns the installed proxy, touch setup,
+private files and power events. See the [device build](device/README.md).
+
+One worker runs one requested operation. Each HTTP exchange has a 25-second
+deadline with no redirects. Cancellation is checked between protocol steps,
+on each 8 KiB copy and during EPUB validation before publication. One feed
+is bounded to 64 KiB and 128 entries. Downloads stage up to 32 MiB on disk.
+The shared validator walks one page at a time, with a 48,000-byte mono frame,
+16,384 page limit and 128 MiB charged read budget. These limits exclude
+TLS buffers, publication metadata, decoding and allocator overhead.
+A completed import reuses the existing five-book shelf scan and focus path.
+
+Run `cargo test --locked -p sinopia-kindle --features bookorbit` for the
+touch scenarios and local CONNECT/TLS fixture. The fixture uses Python 3,
+OpenSSL and the desktop conformance peer. It uses no Tailscale account.
+`python3 platforms/kindle/verify.py` also drives standby and wake through
+the staged host using synthetic power events and padded display memory.
+
+## Touch interface
+
+Both native launchers use the portrait [touch controls](device/PW5.md#read-and-exit).
+Preview the same UI in the desktop simulator with a disposable card.
+
+```sh
+SINOPIA_TOUCH_UI=1 cargo run --locked -p sinopia --no-default-features --features window --example simulator -- --device pw5 --root target/pw5-touch-demo --book examples/the-tide-clock.epub
+```
+
+Add `--script 'tap:600,250 tap:100,1590 back back back' --frames target/pw5-touch-frames`
+to capture Home, reading, Contents and the return path in a new directory.
+The original button fixtures keep the compact shelf and full-page geometry.
+Only the native ARM host supplies clock and battery labels when available.
+
+The shared session still owns visibility, navigation and progress writes.
+The toolbar reserves 120 pixels during pagination. Chapter totals use at
+most the first 64 pages of lookahead. The Home percentage cache is only
+shown when both book ID and saved anchor match. The reader never restores
+from that cache. Touch preferences use a separate small FAT record.
+
+The touch Library combines **Continue reading**, **Favourites** and
+**Finished** with recent order or filename order (ASCII case folded).
+Returning Home restores the featured book and the original directory view.
+Marks follow the book ID. Sorting preserves the exact selected path when
+it is still visible. Finished books keep their reading positions.
+
+The shared [device views](../../crates/sinopia-storage/src/library/shelf/views.rs)
+stream the default shelf. An explicit sort or filter enumerates names once,
+up to 512 EPUBs and 128 KiB of path data. A filter checks up to 32 publications
+per tap, one at a time. Cancel drops the pending scan. The new view replaces
+the old one only when ready. During a switch both views may hold bounded
+path tables, plus ID and path references for each collection. These limits
+exclude directory traversal, allocator overhead, EPUB parsing and thumbnails.
+
+A shelf window retains at most five 336 × 480 Gray8 thumbnails (806,400
+bytes). The synchronous window load tries one copy of each book, one
+image at a time. The shared desktop decoder accepts up to 2 MiB encoded
+and 3,145,728 pixels here, or up to 12 MiB of decoded output plus codec
+scratch. Rejected images use a typeset jacket. Returning Home replays
+the directory prefix at most once without decoding intermediate books.
+Input resumes after presentation. Under Activity, All time scans at most
+32 history directory entries per tap. Leave the tab to cancel. Weeks read
+up to seven daily slots and months up to 31 in the same UTC log as X4.
+Books keeps an independent five-file window with saved counters and no
+extra thumbnails. A page change reads up to five EPUB metadata records and
+their saved totals. Rewinding can replay a directory prefix. A tab change
+releases that cursor and leaves the library filter and selection intact.
 
 ## Host verification
 
@@ -211,7 +285,19 @@ device power. The verifier uses a multi-page EPUB, interrupts a history
 rotation, and checks the passage, typography, pixels and turn count in
 fresh processes on both profiles.
 
-While reading, `menu` or `select` opens Aa. Use `up` and `down`
+In the touch UI, **Aa** opens [Text and Layout](device/PW5.md#read-and-exit).
+The editor borrows up to 2 KiB of visible text for the preview and draws into
+the existing Gray8 frame. It does not reopen the EPUB. The full preview shows
+the excerpt with the draft margins. Tap anywhere to return to editing.
+Applying creates a per-book version 2 record using the X4 packed fields.
+Older size and version 1 records are read without migration until Apply.
+
+Tap **Saved** or swipe up for the [Paperwhite saved passages list](device/PW5.md#read-and-exit).
+The touch view shows six entries per page with type filters, counts and
+chapter labels. **Highlight** starts a two-tap selection with word-by-word
+adjustments. The compact button simulator retains four entries per page.
+
+In the button simulator, `menu` or `select` opens Aa. Use `up` and `down`
 to move between Size, Font, Margins, Line gap, Apply and Cancel. Use
 `left` and `right` to adjust a field. `select` on a field or Apply commits
 the draft. `back` or selecting Cancel discards it. For example,
@@ -255,6 +341,11 @@ Numbered sets directly in `$state` take precedence. The first slot uses `diction
 `dictionary.idx` and `dictionary.dict`. For a second set, use
 `dictionary2.ifo`, `dictionary2.idx` and `dictionary2.dict`. Two more
 slots use the stems `dictionary3` and `dictionary4`. Use 32-bit offsets and `sametypesequence=m` or `h`.
+
+In the [Paperwhite touch reader](device/PW5.md#offline-dictionaries), hold
+a word to open a sheet opposite the selection. Tap another source to
+compare definitions or **Highlight** to start a draft at that word.
+The command simulator below uses the shared button controls.
 
 To try both [sample dictionaries](../../tools/dictionaries/README.md)
 with *The Tide Clock*, start in the repository root. These commands
@@ -433,7 +524,8 @@ spine items. I/O and rendering have no time bound.
 
 ## Device trials
 
-The [foreground device example](examples/kindle_device/main.rs) uses an
-external FBInk CLI and a configured touch device. The [staging guide](device/README.md)
+The [foreground reader](examples/kindle_device/main.rs) uses an
+external FBInk CLI. The PW5 KMC build discovers touch automatically.
+The [staging guide](device/README.md)
 lists the prerequisites, exit gesture and outstanding hardware checks.
 PW5 and PW6 in this document remain host-tested profiles.

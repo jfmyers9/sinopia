@@ -23,6 +23,17 @@ pub enum Confirmation {
     SetBookOrbitNow(u64),
 }
 
+impl Confirmation {
+    /// The device supplies the wall clock only for an explicit set-now action.
+    pub fn bookorbit_now(now: std::time::SystemTime) -> Option<Self> {
+        now.duration_since(std::time::UNIX_EPOCH)
+            .ok()
+            .map(|duration| duration.as_secs())
+            .filter(|time| (1_704_067_200..4_102_444_800).contains(time))
+            .map(Self::SetBookOrbitNow)
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {
     /// Exact agreement, including a BookOrbit read-back with normalized metadata.
@@ -83,6 +94,11 @@ pub struct Pending {
 }
 
 impl Pending {
+    /// The immutable local position that produced the reviewed excerpt.
+    pub fn reader_position(&self) -> ReadingPosition {
+        self.anchor.position
+    }
+
     /// Only a pointer resolved against the reviewed EPUB has a position.
     /// Display metadata cannot authorize a transfer.
     pub fn server_position(&self) -> Option<ReadingPosition> {

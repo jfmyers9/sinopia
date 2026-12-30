@@ -2,7 +2,7 @@
 use sinopia_core::{
     Frame, Input, PixelFormat, Publication, ReadingPosition, TextReader, TextStyle, View,
     controls::{Change, Command, ReaderScreen},
-    dictionary::{DictionaryOverlay, LookupError, StarDict},
+    dictionary::{DictionaryOverlay, LookupError, SlotSelection, StarDict},
 };
 use sinopia_storage::FileReader;
 use std::{
@@ -489,6 +489,10 @@ fn sparse_source_error_stays_local_and_reopening_uses_the_repaired_set() {
                 Change::Redraw
             );
             let mut overlay = DictionaryOverlay::default();
+            let SlotSelection::Choose(slots) = SlotSelection::probe(|i| matches!(i, 1 | 3)) else {
+                unreachable!()
+            };
+            overlay.set_sources(slots);
             overlay.open(&reader);
             overlay.lookup_selected(&reader, |word| {
                 assert_eq!(word, WORD);

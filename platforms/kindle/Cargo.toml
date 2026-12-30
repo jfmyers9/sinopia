@@ -7,6 +7,9 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+sinopia-kosync = { path = "../../tools/koreader/kosync", optional = true }
+ureq = { version = "3.4", optional = true, default-features = false, features = ["rustls"] }
+base64 = { version = "0.23", optional = true, default-features = false, features = ["alloc"] }
 sinopia-core.workspace = true
 sinopia-device = { workspace = true, optional = true }
 sinopia-reader.workspace = true
@@ -15,8 +18,13 @@ sinopia-storage = { workspace = true, features = ["filesystem"], optional = true
 [dev-dependencies]
 sinopia-fonts.workspace = true
 
+# Only the standalone ARM device example discovers and grabs Linux input.
+[target.'cfg(all(target_os = "linux", target_arch = "arm"))'.dev-dependencies]
+evdev = { version = "0.13.2", default-features = false }
+
 [features]
-filesystem = ["sinopia-reader/references", "dep:sinopia-storage", "dep:sinopia-device"]
+bookorbit = ["filesystem", "dep:sinopia-kosync", "sinopia-reader/opds", "sinopia-reader/sync", "dep:ureq", "dep:base64"]
+filesystem = ["sinopia-reader/references", "dep:sinopia-storage", "dep:sinopia-device", "sinopia-device/covers"]
 
 [lints]
 workspace = true

@@ -33,7 +33,10 @@ impl Tools {
             page
         } else if self.panel == Some(Panel::Remove) {
             let mut page = Page::overlay("remove-mark", "Remove saved passage?");
-            if let Some(entry) = self.marks.entries().get(self.index()) {
+            if let Some(entry) = self
+                .selected_mark()
+                .and_then(|i| self.marks.entries().get(i))
+            {
                 page.text(entry.mark.excerpt.clone());
                 page.text(entry.note.clone());
             }
@@ -43,7 +46,7 @@ impl Tools {
         } else {
             let focus = self.index();
             let count = self.count();
-            let rows = list::Layout::new(frame, scale).rows.max(1);
+            let rows = self.rows(frame, scale);
             let first = focus / rows * rows;
             let visible = first..count.min(first + rows);
             let mut page = if self.panel == Some(Panel::Find) {
@@ -76,11 +79,27 @@ impl Tools {
                 page
             } else {
                 let mut page = Page::overlay("marks", format!("Saved passages, {count}"));
-                for i in visible {
-                    let e = &self.marks.entries()[i];
+                for filter in Filter::TABS {
+                    page.button(
+                        format!(
+                            "{}{}",
+                            filter.label(),
+                            if self.filter == filter {
+                                ", selected"
+                            } else {
+                                ""
+                            }
+                        ),
+                        Ax::Reader(Action::PassageFilter(filter)),
+                    );
+                }
+                for (i, (_, e)) in
+                    visible.zip(self.filter.page(self.marks.entries(), first / rows, rows))
+                {
                     page.choice(
                         format!(
-                            "{}, {}, {}, {}",
+                            "{} {}, {}, {}, {}",
+                            e.mark.kind(),
                             i + 1,
                             e.color.label(),
                             e.mark.excerpt,
@@ -93,6 +112,8 @@ impl Tools {
                 if count > 0 {
                     page.button("Edit selected note", Ax::Notebook);
                     page.button("Remove selected passage", Ax::Reader(Action::Remove));
+                }
+                if !self.marks.entries().is_empty() {
                     page.button("Export saved passages", Ax::Export);
                 }
                 page

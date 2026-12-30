@@ -6,6 +6,7 @@
 mod accessibility;
 pub mod catalog;
 pub mod config;
+mod desktop;
 pub mod field;
 pub mod sync;
 #[cfg(test)]
@@ -34,6 +35,7 @@ use std::{
 use winit::keyboard::{Key, NamedKey};
 
 const PAGE_SIZE: usize = 7;
+type ServicePage = sinopia_reader::opds::browse::Page<PAGE_SIZE>;
 
 /// Which top-level protocol surface opened the panel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -312,6 +314,7 @@ impl RenderedList {
 }
 
 pub struct ServicesPanel {
+    layout: std::cell::RefCell<Option<desktop::Layout>>,
     entry: ServiceEntry,
     context: HostContext,
     catalog: Option<CatalogSession>,
@@ -327,6 +330,7 @@ impl ServicesPanel {
     /// feed immediately, or opens OPDS setup if unconfigured.
     pub fn open_opds(context: HostContext, config: &SessionConfig) -> Self {
         let mut panel = Self {
+            layout: Default::default(),
             entry: ServiceEntry::Opds,
             context,
             catalog: None,
@@ -346,6 +350,7 @@ impl ServicesPanel {
     /// active book are available. Review is the first explicit action.
     pub fn open_sync(context: HostContext, _config: &SessionConfig) -> Self {
         Self {
+            layout: Default::default(),
             entry: ServiceEntry::Sync,
             context,
             catalog: None,
@@ -609,6 +614,9 @@ impl ServicesPanel {
             Gesture::Swipe(Direction::Up) => self.command(Command::Right, config),
             Gesture::Swipe(Direction::Down) => self.command(Command::Left, config),
             Gesture::Tap(x, y) => {
+                if self.layout.get_mut().is_some() {
+                    return self.click(x, y, config);
+                }
                 if matches!(self.screen, Screen::Busy { .. }) {
                     return Effect::None;
                 }
@@ -658,21 +666,15 @@ impl ServicesPanel {
             }
             Command::Left | Command::Right => {
                 let count = self.action_count(config);
-                if count <= PAGE_SIZE {
-                    return Effect::None;
-                }
-                let current = self.current_focus();
-                let page = current / PAGE_SIZE;
-                let max_page = (count - 1) / PAGE_SIZE;
-                let next_page = if command == Command::Right {
-                    (page + 1).min(max_page)
+                let page = ServicePage::new(count, self.current_focus());
+                let Some(start) = (if command == Command::Right {
+                    page.next()
                 } else {
-                    page.saturating_sub(1)
-                };
-                if next_page == page {
+                    page.previous()
+                }) else {
                     return Effect::None;
-                }
-                self.set_focus(next_page * PAGE_SIZE);
+                };
+                self.set_focus(start);
                 Effect::Redraw
             }
             Command::Menu | Command::Turn(_) => Effect::None,
@@ -768,7 +770,9 @@ impl ServicesPanel {
                 if let Some(session) = &mut self.catalog
                     && session.go_back()
                 {
-                    self.screen = Screen::Catalog { focus: 0 };
+                    self.screen = Screen::Catalog {
+                        focus: session.focus,
+                    };
                     Effect::Redraw
                 } else {
                     self.cancel_in_flight();
@@ -776,8 +780,10 @@ impl ServicesPanel {
                 }
             }
             Screen::CatalogSearch { .. } | Screen::DownloadPrompt { .. } => {
-                self.screen = if self.catalog.is_some() {
-                    Screen::Catalog { focus: 0 }
+                self.screen = if let Some(session) = &self.catalog {
+                    Screen::Catalog {
+                        focus: session.focus,
+                    }
                 } else {
                     Screen::OpdsSettings { focus: 0 }
                 };
@@ -1980,10 +1986,11 @@ impl ServicesPanel {
     }
 
     fn activate_catalog(&mut self, index: usize) -> Effect {
-        let Some(session) = &self.catalog else {
+        let Some(session) = &mut self.catalog else {
             self.screen = Screen::OpdsSettings { focus: 0 };
             return Effect::Redraw;
         };
+        session.focus = index;
         let Some(item) = session.items().nth(index) else {
             return Effect::None;
         };
@@ -2007,16 +2014,15 @@ impl ServicesPanel {
                     focus: 0,
                 };
             }
-            CatalogItem::Subsection { url, .. } => self.spawn_fetch_page(url.clone(), true),
+            CatalogItem::Subsection { url, .. } => {
+                let url = url.clone();
+                self.spawn_fetch_page(url, true)
+            }
             CatalogItem::NextPage(url) | CatalogItem::PreviousPage(url) | CatalogItem::Up(url) => {
-                self.spawn_fetch_page(url.clone(), false)
+                let url = url.clone();
+                self.spawn_fetch_page(url, false)
             }
-            CatalogItem::Back => {
-                if let Some(session) = &mut self.catalog {
-                    session.go_back();
-                }
-                self.screen = Screen::Catalog { focus: 0 };
-            }
+            CatalogItem::Back => return self.go_back(),
             CatalogItem::Home => self.spawn_catalog_home(),
         }
         Effect::Redraw
@@ -2612,8 +2618,9 @@ impl ServicesPanel {
                 };
                 let count = session.items().count();
                 let sel = (*focus).min(count - 1);
-                let page_start = (sel / PAGE_SIZE) * PAGE_SIZE;
-                let pages = count.div_ceil(PAGE_SIZE);
+                let page = ServicePage::new(count, sel);
+                let page_start = page.start;
+                let pages = page.pages;
                 let actions = session
                     .items()
                     .skip(page_start)
@@ -2624,7 +2631,7 @@ impl ServicesPanel {
                     format!(
                         "{} ({}/{})",
                         truncate_line(session.title(), 30),
-                        sel / PAGE_SIZE + 1,
+                        page.number,
                         pages
                     )
                 } else {
@@ -2670,7 +2677,8 @@ impl ServicesPanel {
             Screen::SyncPickBook { books, focus } => {
                 let count = books.len() + 2;
                 let sel = (*focus).min(count - 1);
-                let page_start = (sel / PAGE_SIZE) * PAGE_SIZE;
+                let page = ServicePage::new(count, sel);
+                let page_start = page.start;
                 let actions = (page_start..count)
                     .take(PAGE_SIZE)
                     .map(|index| {
@@ -2689,14 +2697,14 @@ impl ServicesPanel {
                         }
                     })
                     .collect();
-                let pages = count.div_ceil(PAGE_SIZE);
+                let pages = page.pages;
                 let heading = if grouped_copy(books, sel).is_some() {
                     "Choose EPUB copy"
                 } else {
                     "KOReader sync"
                 };
                 let title = if pages > 1 {
-                    format!("{heading} ({}/{})", sel / PAGE_SIZE + 1, pages)
+                    format!("{heading} ({}/{})", page.number, pages)
                 } else {
                     heading.into()
                 };

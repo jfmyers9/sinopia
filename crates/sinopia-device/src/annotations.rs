@@ -1,12 +1,14 @@
 //! Bookmarks and highlights for a single book. One writer per state root.
 //! Coordinates are in normalized chapter text. The host with the open book
 //! checks chapter membership and source character boundaries when navigating.
+mod list;
+pub use list::{Filter, bookmark, highlight};
 mod record;
 mod store;
 #[cfg(test)]
 mod tests;
 
-use sinopia_core::{BookId, ReadingPosition};
+use sinopia_core::{BookId, ReadingPosition, TextReader};
 use std::{
     io::{self, ErrorKind},
     path::{Path, PathBuf},
@@ -21,6 +23,46 @@ pub struct Mark {
     /// Exclusive byte offset in the same chapter. None denotes a bookmark.
     pub end: Option<u64>,
     pub excerpt: String,
+}
+
+pub fn page_excerpt(text: &str) -> String {
+    let mut s = String::new();
+    if s.try_reserve_exact(MAX_EXCERPT_BYTES).is_err() {
+        return s;
+    }
+    for c in text.chars() {
+        if s.len() + c.len_utf8() > MAX_EXCERPT_BYTES {
+            break;
+        }
+        if c.is_whitespace() || c.is_control() {
+            if !s.is_empty() && !s.ends_with(' ') {
+                s.push(' ');
+            }
+        } else {
+            s.push(c);
+        }
+    }
+    s
+}
+/// Convert normalized page offsets to a portable bookmark or highlight.
+/// Reject stale anchors, wrong chapters and partial UTF-8 boundaries.
+pub fn mark(reader: &TextReader<'_>, start: ReadingPosition, end: Option<u64>) -> Option<Mark> {
+    let pos = reader.position();
+    if start.chapter != pos.chapter || end.is_some_and(|end| end <= start.byte_offset) {
+        return None;
+    }
+    let page = reader.page_text();
+    let a = usize::try_from(start.byte_offset.checked_sub(pos.byte_offset)?).ok()?;
+    let b = if let Some(end) = end {
+        usize::try_from(end.checked_sub(pos.byte_offset)?).ok()?
+    } else {
+        page.len()
+    };
+    Some(Mark {
+        start,
+        end,
+        excerpt: page_excerpt(page.get(a..b)?),
+    })
 }
 
 impl Mark {

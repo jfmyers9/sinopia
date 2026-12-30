@@ -21,7 +21,7 @@ pub use folder::Folder;
 #[cfg(feature = "filesystem")]
 mod shelf;
 #[cfg(feature = "filesystem")]
-pub use shelf::{EpubFiles, EpubShelf};
+pub use shelf::{EpubFiles, EpubShelf, views};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Availability {

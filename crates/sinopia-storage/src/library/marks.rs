@@ -18,6 +18,30 @@ pub struct Marks {
     pub finished: bool,
 }
 
+impl Marks {
+    pub fn favourite_action(self) -> &'static str {
+        if self.favourite {
+            "Remove favourite"
+        } else {
+            "Add favourite"
+        }
+    }
+    pub fn finished_action(self) -> &'static str {
+        if self.finished {
+            "Mark unfinished"
+        } else {
+            "Mark finished"
+        }
+    }
+    pub fn open_action(self, resumable: bool) -> &'static str {
+        if super::views::Filter::Continue.matches(self, resumable) {
+            "Continue reading"
+        } else {
+            "Open book"
+        }
+    }
+}
+
 const LENGTH: usize = 31;
 
 // FNV-1a over the version, identity and both flags detects accidental damage.

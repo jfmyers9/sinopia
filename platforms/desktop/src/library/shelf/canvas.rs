@@ -26,7 +26,7 @@ pub struct Canvas<'a> {
     pub line: Color,
     pub accent: Color,
     pub fill: Color,
-    pub hits: Vec<(Rect, Hit)>,
+    pub(super) hits: Vec<(Rect, Hit)>,
     pub scale: f32,
     pixels: &'a mut [u32],
     width: usize,
@@ -37,6 +37,16 @@ pub struct Canvas<'a> {
 impl<'a> Canvas<'a> {
     pub fn new(pixels: &'a mut [u32], width: usize, scale: f32, paper: Color, ink: Color) -> Self {
         pixels.fill(paper);
+        Self::overlay(pixels, width, scale, paper, ink)
+    }
+
+    pub fn overlay(
+        pixels: &'a mut [u32],
+        width: usize,
+        scale: f32,
+        paper: Color,
+        ink: Color,
+    ) -> Self {
         let accent = if paper < ink { 0x78b8ff } else { 0x205ba5 };
         Self {
             w: (width as f32 / scale) as i32,
@@ -55,7 +65,7 @@ impl<'a> Canvas<'a> {
             serif: FontRef::try_from_slice(sinopia_fonts::SERIF).unwrap(),
         }
     }
-    pub fn hit(&mut self, r: Rect, action: Hit) {
+    pub(super) fn hit(&mut self, r: Rect, action: Hit) {
         self.hits.push((r, action));
     }
     fn px(&self, n: i32) -> i32 {
@@ -97,33 +107,40 @@ impl<'a> Canvas<'a> {
     }
     // Wrap before rendering with the same font and scale as text().
     pub fn line_end(&self, text: &str, width: i32, size: i32, face: Face) -> usize {
+        self.line_fitter(width, size, face)(text)
+    }
+    // Keep the measurement independent of the mutable painting surface.
+    pub fn line_fitter(&self, width: i32, size: i32, face: Face) -> impl Fn(&str) -> usize + use<> {
         let font = if matches!(face, Face::Serif) {
-            &self.serif
+            self.serif.clone()
         } else {
-            &self.sans
+            self.sans.clone()
         };
-        let font = font.as_scaled(size as f32 * self.scale * 1.13);
-        let mut remaining = self.px(width - 2) as f32;
-        let mut last = 0;
-        for (i, ch) in text.char_indices() {
-            if ch == '\n' {
-                return i + 1;
+        let font = font.into_scaled(size as f32 * self.scale * 1.13);
+        let available = self.px(width - 2) as f32;
+        move |text: &str| {
+            let mut remaining = available;
+            let mut last = 0;
+            for (i, ch) in text.char_indices() {
+                if ch == '\n' {
+                    return i + 1;
+                }
+                remaining -= font.h_advance(font.glyph_id(if ch.is_control() { ' ' } else { ch }));
+                if remaining < 0. || i >= 510 {
+                    return if last > 0 {
+                        last
+                    } else if i == 0 {
+                        ch.len_utf8()
+                    } else {
+                        i
+                    };
+                }
+                if ch.is_whitespace() {
+                    last = i + ch.len_utf8();
+                }
             }
-            remaining -= font.h_advance(font.glyph_id(if ch.is_control() { ' ' } else { ch }));
-            if remaining < 0. || i >= 510 {
-                return if last > 0 {
-                    last
-                } else if i == 0 {
-                    ch.len_utf8()
-                } else {
-                    i
-                };
-            }
-            if ch.is_whitespace() {
-                last = i + ch.len_utf8();
-            }
+            text.len()
         }
-        text.len()
     }
     // One line, ellipsized at a glyph boundary. Rect height centers the line.
     pub fn text(&mut self, r: Rect, text: &str, size: i32, face: Face, color: Color, center: bool) {
@@ -191,7 +208,7 @@ impl<'a> Canvas<'a> {
     pub fn label(&mut self, r: Rect, text: &str, size: i32, color: Color) {
         self.text(r, text, size, Face::Body, color, false)
     }
-    pub fn button(&mut self, r: Rect, label: &str, active: bool, hit: Hit) {
+    pub(super) fn button(&mut self, r: Rect, label: &str, active: bool, hit: Hit) {
         self.hit(r, hit);
         self.rect(r, 7, if active { self.accent } else { self.fill });
         self.text(
@@ -203,7 +220,7 @@ impl<'a> Canvas<'a> {
             true,
         );
     }
-    pub fn more(&mut self, r: Rect, hit: Hit) {
+    pub(super) fn more(&mut self, r: Rect, hit: Hit) {
         self.hit(r, hit);
         for offset in [-6, 0, 6] {
             self.rect(

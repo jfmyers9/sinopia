@@ -13,7 +13,8 @@ pub(crate) mod reading;
 mod recent;
 mod render;
 pub(crate) mod search;
-mod shelf;
+pub(crate) mod shelf;
+pub(crate) use shelf::dashboard;
 pub(crate) mod sources;
 pub(crate) mod state;
 
@@ -786,11 +787,47 @@ impl<'a, F: FnMut(&Path, &Frame, u16, Option<BookId>) -> Result<Opened<'a>>> Win
             view.paint_color(frame, output, stride, viewport);
         }
     }
-    fn paint_shelf(&self, pixels: &mut [u32], width: usize, paper: u32, ink: u32) {
+    fn paint_window(
+        &self,
+        pixels: &mut [u32],
+        width: usize,
+        paper: u32,
+        ink: u32,
+        page: crate::window::Viewport,
+    ) -> crate::window::InputSpace {
+        use crate::window::InputSpace;
+        #[cfg(feature = "networking")]
+        if let Some(panel) = &self.services {
+            return panel.paint(
+                &self.services_config,
+                pixels,
+                width,
+                self.scale_percent,
+                paper,
+                ink,
+            );
+        }
+
+        if let Some(view) = &self.reader
+            && self.service_title().is_none()
+        {
+            return view.paint_window(pixels, width, paper, ink, page);
+        }
+        if self.shelf.enabled
+            && let Some(overview) = &self.overview
+        {
+            overview.paint(pixels, width, self.shelf.scale, paper, ink);
+            return if overview.dashboard.visible() {
+                InputSpace::window(pixels, width)
+            } else {
+                InputSpace::Page
+            };
+        }
         if self.shelf.enabled
             && let Some(panel) = &self.notebook
         {
-            return panel.draw(pixels, width, self.shelf.scale, paper, ink);
+            panel.draw(pixels, width, self.shelf.scale, paper, ink);
+            return InputSpace::window(pixels, width);
         }
         if self.shelf.enabled
             && self.reader.is_none()
@@ -806,7 +843,9 @@ impl<'a, F: FnMut(&Path, &Frame, u16, Option<BookId>) -> Result<Opened<'a>>> Win
                 ink,
                 self.pending_books(),
             );
+            return InputSpace::window(pixels, width);
         }
+        InputSpace::Page
     }
     fn content(&self) -> &dyn View {
         match &self.reader {
@@ -1281,6 +1320,7 @@ impl<'a, F: FnMut(&Path, &Frame, u16, Option<BookId>) -> Result<Opened<'a>>> Win
                     self.open_services_panel(panel)
                 }
                 Shortcut::Reader(_)
+                | Shortcut::Order
                 | Shortcut::Rescan
                 | Shortcut::Search
                 | Shortcut::GoTo
@@ -1368,7 +1408,17 @@ impl<'a, F: FnMut(&Path, &Frame, u16, Option<BookId>) -> Result<Opened<'a>>> Win
                 _ => change,
             };
         }
-        if let Some(overview) = &self.overview {
+        if let Some(overview) = &mut self.overview {
+            if overview.dashboard.visible() {
+                return match gesture {
+                    Gesture::Tap(x, y) => match overview.dashboard.tap(x, y) {
+                        dashboard::Action::Pick => Change::Redraw,
+                        dashboard::Action::Back => self.toggle_statistics(),
+                        _ => Change::None,
+                    },
+                    _ => Change::None,
+                };
+            }
             return match gesture {
                 Gesture::Tap(x, y) if overview.back_at(frame, x, y) => self.toggle_statistics(),
                 _ => Change::None,
@@ -1451,10 +1501,10 @@ impl<'a, F: FnMut(&Path, &Frame, u16, Option<BookId>) -> Result<Opened<'a>>> Win
                 _ => Change::None,
             };
         }
-        if self.overview.is_some() {
+        if let Some(overview) = &mut self.overview {
             return match command {
                 Command::Back | Command::Select => self.toggle_statistics(),
-                _ => Change::None,
+                _ => overview.dashboard.navigate(command),
             };
         }
         if let Some(view) = &mut self.reader {

@@ -835,7 +835,14 @@ mod tests {
         let mut overlay = DictionaryOverlay::default();
         overlay.open(&reader);
         overlay.command(Command::Down, &reader, &reference, FONT, |_| unreachable!());
-        let mut check = |tools: &Tools, frame: &mut Frame, body: &str| {
+        let mut check = |tools: &Tools, frame: &mut Frame, body: &str, source: usize| {
+            let sinopia_core::dictionary::SlotSelection::Choose(mut slots) =
+                sinopia_core::dictionary::SlotSelection::probe(|n| matches!(n, 0 | 2))
+            else {
+                unreachable!()
+            };
+            assert!(slots.focus_row(source));
+            overlay.set_sources(slots);
             overlay.command(Command::Select, &reader, &reference, FONT, |word| {
                 assert_eq!(word, "Harbour");
                 Ok(Some(body.to_owned()))
@@ -851,7 +858,7 @@ mod tests {
                 |_| unreachable!(),
             );
         };
-        check(&tools, &mut frame, &long);
+        check(&tools, &mut frame, &long, 1);
         let first = frame.pixels().to_vec();
         assert_eq!(
             tools.touch(Tap(350, 750), &reader, &frame, FONT),
@@ -877,7 +884,7 @@ mod tests {
             Change::Redraw
         );
         assert_eq!(tools.advance(&reader), Change::None);
-        check(&tools, &mut frame, "First source");
+        check(&tools, &mut frame, "First source", 0);
         assert_eq!(
             tools.touch(Tap(120, 740), &reader, &frame, FONT),
             Change::Redraw
@@ -886,7 +893,21 @@ mod tests {
             tools.touch(Tap(135, 50), &reader, &frame, FONT),
             Change::Redraw
         );
-        check(&tools, &mut frame, "First source");
+        check(&tools, &mut frame, "First source", 0);
+        // The compact panel can reopen the same sparse source picker.
+        assert_eq!(
+            tools.touch(Tap(80, 492), &reader, &frame, FONT),
+            Change::Redraw
+        );
+        assert!(tools.lexicon.ready.is_none());
+        assert_eq!(
+            tools.touch(Tap(240, 448), &reader, &frame, FONT),
+            Change::Redraw
+        );
+        // Reopening this validated source restores its sparse checkpoint.
+        assert!(tools.lexicon.ready.is_some());
+        assert_eq!(tools.advance(&reader), Change::None);
+        check(&tools, &mut frame, &long, 1);
         assert_eq!(
             tools.touch(Tap(470, 400), &reader, &frame, FONT),
             Change::Closed

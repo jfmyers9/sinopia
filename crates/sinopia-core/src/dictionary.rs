@@ -3,6 +3,8 @@
 mod portrait;
 mod slots;
 mod stardict;
+mod view;
+pub use view::{DefinitionPage, Word};
 
 pub use slots::{SlotPicker, SlotSelection};
 pub use stardict::{LookupError, StarDict, StarDictOpen};
@@ -33,36 +35,64 @@ enum Kind {
 struct Pages {
     first_line: usize,
     starts: Vec<u32>,
+    // Native hosts and the compact panel use different line measurements.
+    native: Option<(usize, usize)>,
 }
 impl Pages {
     fn reset(&mut self) {
         self.first_line = 0;
         self.starts.clear();
+        self.native = None;
     }
 
     fn current<'b>(&self, panel: &Panel<'_>, body: &'b str) -> &'b str {
-        let pages = self.starts.len().min(self.first_line / panel.rows);
+        if self.native.is_some() {
+            return body;
+        }
+        &body[self.offset(panel.rows, body, |text| {
+            line_len(&panel.font, text, panel.text_width as f32)
+        })..]
+    }
+
+    fn offset(&self, rows: usize, body: &str, mut len: impl FnMut(&str) -> usize) -> usize {
+        let pages = self.starts.len().min(self.first_line / rows);
         let mut at = if pages == 0 {
             0
         } else {
             self.starts[pages - 1] as usize
         };
-        for _ in pages * panel.rows..self.first_line {
+        for _ in pages * rows..self.first_line {
             if at == body.len() {
                 break;
             }
-            at += line_len(&panel.font, &body[at..], panel.text_width as f32);
+            at += len(&body[at..]);
         }
-        &body[at..]
+        at
+    }
+
+    fn advance(&mut self, rows: usize, next: usize) {
+        if self.starts.len() < 4096
+            && self.starts.len() == self.first_line / rows
+            && let Ok(at) = u32::try_from(next)
+            && self.starts.try_reserve(1).is_ok()
+        {
+            self.starts.push(at);
+        }
+        self.first_line += rows;
     }
 
     fn turn(&mut self, command: Command, panel: &Panel<'_>, body: &str) -> bool {
+        if self.native.is_some() {
+            self.reset();
+        }
         match command {
             Command::Left | Command::Up if self.first_line > 0 => {
-                self.first_line = self.first_line.saturating_sub(panel.rows);
+                self.first_line = self.first_line.saturating_sub(panel.rows)
             }
             Command::Right | Command::Down => {
-                if self.first_line / panel.rows >= self.starts.len() {
+                if self.first_line / panel.rows < self.starts.len() {
+                    self.first_line += panel.rows;
+                } else {
                     let mut rest = self.current(panel, body);
                     for _ in 0..panel.rows {
                         if rest.is_empty() {
@@ -73,15 +103,8 @@ impl Pages {
                     if rest.is_empty() {
                         return false;
                     }
-                    if self.starts.len() < 4096
-                        && self.starts.len() == self.first_line / panel.rows
-                        && let Ok(at) = u32::try_from(body.len() - rest.len())
-                        && self.starts.try_reserve(1).is_ok()
-                    {
-                        self.starts.push(at);
-                    }
+                    self.advance(panel.rows, body.len() - rest.len());
                 }
-                self.first_line += panel.rows;
             }
             _ => return false,
         }
@@ -123,24 +146,34 @@ impl DictionaryOverlay {
 
     /// Return the current picker with the selected row focused. Release the
     /// old entry before the host validates the next source for this same word.
-    pub fn switch_source(&mut self, frame: &Frame, gesture: Gesture) -> Option<SlotPicker> {
+    pub fn switch_source(
+        &mut self,
+        reader: &TextReader<'_>,
+        frame: &Frame,
+        gesture: Gesture,
+    ) -> Option<SlotPicker> {
         let picker = self.sources?;
         let State::Definition {
             word: Some(word),
-            expanded: true,
+            expanded,
+            kind,
             ..
         } = self.state.as_ref()?
         else {
             return None;
         };
-        if !portrait::matches(frame)
-            || !matches!(gesture,Gesture::Tap(x,y) if portrait::SOURCE.contains(x,y))
-        {
+        if !portrait::matches(frame) {
             return None;
         }
-        self.switching = true;
-        self.state = Some(State::Select(word.clone()));
-        Some(picker)
+        let target = if *expanded {
+            portrait::SOURCE
+        } else {
+            portrait::Summary::new(reader, word, *kind, self.highlights).source()
+        };
+        if !matches!(gesture,Gesture::Tap(x,y) if target.contains(x,y)) {
+            return None;
+        }
+        self.reselect().then_some(picker)
     }
 
     /// The returned selection uses page-relative bytes and is anchored at
@@ -174,7 +207,7 @@ impl DictionaryOverlay {
         if !target.contains(x, y) {
             return None;
         }
-        Self::validated_selection(reader, word.clone())
+        self.highlight_selection(reader)
     }
 
     fn validated_selection(
@@ -242,6 +275,15 @@ impl DictionaryOverlay {
         }
         self.state = Some(State::Select(word));
         Change::Opened
+    }
+
+    /// Retarget an exposed word without interpreting compact panel controls.
+    pub fn select_word_at(&mut self, reader: &TextReader<'_>, x: u16, y: u16) -> Option<Command> {
+        let State::Select(word) = self.state.as_mut()? else {
+            return None;
+        };
+        *word = Self::word_at(reader, x, y)?;
+        Some(Command::Select)
     }
 
     fn word_at(reader: &TextReader<'_>, x: u16, y: u16) -> Option<Range<usize>> {
@@ -629,8 +671,8 @@ impl DictionaryOverlay {
         }
         match state {
             State::Select(_) => {
-                if portrait && let Some(range) = selection {
-                    portrait::picker(frame, ui_font, reader.page_text(), range)?;
+                if portrait && let Some(word) = self.selected(reader) {
+                    portrait::picker(frame, ui_font, word)?;
                 }
             }
             State::Definition {
@@ -639,8 +681,13 @@ impl DictionaryOverlay {
                 let word = selection.and_then(|range| reader.page_text().get(range.clone()));
                 if summary && let (Some(range), Some(text)) = (selection, word) {
                     let mut panel = Panel::new(frame, ui_font, reader.font_size().clamp(22, 30))?;
-                    portrait::Summary::new(reader, range, *kind, self.highlights)
-                        .draw(frame, &mut panel, text, body);
+                    portrait::Summary::new(reader, range, *kind, self.highlights).draw(
+                        frame,
+                        &mut panel,
+                        text,
+                        body,
+                        self.sources.map(|p| p.slots()[p.focus()]),
+                    );
                     return Ok(true);
                 }
                 let panel = Panel::new(frame, ui_font, reader.font_size())?;
@@ -712,14 +759,9 @@ impl<'a> Panel<'a> {
         })
     }
 
-    fn lines<'b>(&'b self, mut body: &'b str) -> impl Iterator<Item = &'b str> + 'b {
-        core::iter::from_fn(move || {
-            if body.is_empty() {
-                return None;
-            }
-            let (line, rest) = body.split_at(line_len(&self.font, body, self.text_width as f32));
-            body = rest;
-            Some(line.trim_end())
+    fn lines<'b>(&'b self, body: &'b str) -> impl Iterator<Item = &'b str> + 'b {
+        view::lines(body, |text| {
+            line_len(&self.font, text, self.text_width as f32)
         })
     }
 

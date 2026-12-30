@@ -2,7 +2,7 @@ use super::super::{artwork::Thumbnail, catalog::Order};
 use super::canvas::mix;
 use super::{Canvas, Catalog, Face, Hit, Rect, Shelf, cache::Preview};
 use sinopia_core::Input;
-use sinopia_storage::library::{Availability, Book};
+use sinopia_storage::library::{Availability, Book, views::Filter};
 use std::path::PathBuf;
 
 pub(super) type Volume = Book<PathBuf>;
@@ -22,14 +22,36 @@ impl Shelf {
             .active_collection()
             .map(|i| cat.collections()[i].name())
             .unwrap_or("Library");
+        let tools = if w >= 520 { 248 } else { 124 };
+        #[cfg(feature = "networking")]
+        let tools = if w >= 760 {
+            c.button(
+                Rect(right - 430, 14, 94, 30),
+                "Catalog",
+                false,
+                Hit::Catalog,
+            );
+            c.button(Rect(right - 324, 14, 74, 30), "Sync", false, Hit::Sync);
+            442
+        } else {
+            tools
+        };
         c.text(
-            Rect(margin, 10, width - 124, 38),
+            Rect(margin, 10, width - tools, 38),
             name,
             28,
             Face::Serif,
             c.ink,
             false,
         );
+        if w >= 520 {
+            c.button(
+                Rect(right - 238, 14, 110, 30),
+                "Statistics",
+                false,
+                Hit::Statistics,
+            );
+        }
         c.rect(Rect(right - 114, 14, 76, 30), 8, c.fill);
         for (i, grid) in [true, false].into_iter().enumerate() {
             let r = Rect(right - 112 + 36 * i as i32, 16, 36, 26);
@@ -190,8 +212,9 @@ impl Shelf {
             Hit::Sort,
         );
 
+        let side = super::inspector_width(w as usize, h as usize) as i32;
         let (cols, rows) = (self.columns as i32, self.rows as i32);
-        let (cw, ch) = (width / cols, (h - 192) / rows);
+        let (cw, ch) = ((width - side) / cols, (h - 192) / rows);
         for (index, book) in cat.page().enumerate() {
             let (col, row) = (index as i32 % cols, index as i32 / cols);
             let r = Rect(margin + col * cw, 144 + row * ch, cw, ch);
@@ -243,7 +266,14 @@ impl Shelf {
                 c.ink,
                 false,
             );
-            c.more(Rect(x + space - 23, y - 2, 26, 26), Hit::Info(index));
+            let info = Rect(x + space - 23, y - 2, 26, 26);
+            if side > 0 {
+                c.hit(info, Hit::Inspect(index));
+                c.rect(Rect(info.0 + 4, info.1 + 4, 18, 18), 9, c.accent);
+                c.text(info, "i", 13, Face::Strong, c.paper, true);
+            } else {
+                c.more(info, Hit::Info(index));
+            }
             if book.id.is_some_and(|id| pending.contains(&id)) {
                 c.label(Rect(x, y + 21, space, 17), "Sync pending", 12, c.accent);
             } else {
@@ -282,6 +312,9 @@ impl Shelf {
                 );
             }
         }
+        if side > 0 {
+            self.inspector(cat, c, side);
+        }
         if cat.len() == 0 {
             let (message, button, hit) = if cat.searching() {
                 ("Searching library…", "", Hit::All)
@@ -290,7 +323,7 @@ impl Shelf {
             } else if active {
                 ("No matching books", "Clear search", Hit::Clear)
             } else if cat.continue_only {
-                ("No books in progress", "All books", Hit::All)
+                (Filter::Continue.empty(), "All books", Hit::All)
             } else if cat.active_collection().is_some() {
                 ("No books here yet", "All books", Hit::All)
             } else if !normal {
@@ -336,7 +369,7 @@ impl Shelf {
             &info
         });
         c.label(Rect(margin, h - 42, width - 190, 40), message, 13, c.muted);
-        if cat.selected().is_some() {
+        if side == 0 && cat.selected().is_some() {
             c.button(
                 Rect(right - 187, h - 36, 68, 28),
                 "Details",
@@ -451,10 +484,30 @@ pub(super) fn jacket(
         c.image(r, image.width, image.height, &image.pixels);
         return;
     }
+    printed_jacket(
+        c,
+        r,
+        &book.title,
+        display_title(book),
+        if book.author.is_empty() {
+            format_name(book)
+        } else {
+            &book.author
+        },
+    );
+}
+
+pub(crate) fn printed_jacket(
+    c: &mut Canvas<'_>,
+    r: Rect,
+    seed_title: &str,
+    title: &str,
+    author: &str,
+) {
+    let Rect(x, y, w, h) = r;
     // Printed cloth, foil rules and a small geometric press mark for a book
     // without artwork. The jacket is stable when the shelf order changes.
-    let seed = book
-        .title
+    let seed = seed_title
         .bytes()
         .fold(7usize, |n, b| n.wrapping_mul(31).wrapping_add(b as usize));
     let colors = [
@@ -471,7 +524,7 @@ pub(super) fn jacket(
     if w < 60 {
         c.text(
             Rect(x + 5, y, w - 5, h),
-            &book.title.chars().take(1).collect::<String>(),
+            &title.chars().take(1).collect::<String>(),
             w / 2,
             Face::Serif,
             foil,
@@ -481,7 +534,7 @@ pub(super) fn jacket(
     }
     let size = (w / 7).clamp(12, 25);
     let mut lines = vec![String::new()];
-    for word in display_title(book).split_whitespace().take(30) {
+    for word in title.split_whitespace().take(30) {
         if lines.last().unwrap().chars().count() + word.chars().count() > 10
             && !lines.last().unwrap().is_empty()
             && lines.len() < 3
@@ -520,11 +573,7 @@ pub(super) fn jacket(
     }
     c.text(
         Rect(x + 10, y + h * 3 / 4, w - 16, h / 10),
-        if book.author.is_empty() {
-            format_name(book)
-        } else {
-            &book.author
-        },
+        author,
         (w / 12).clamp(9, 15),
         Face::Body,
         foil,

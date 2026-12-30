@@ -10,67 +10,19 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use sinopia_device::typography::face_id;
+use sinopia_device::typography::{PackedType as Stored, face_id};
 
 // Version 2 fits all fields in the original 64-byte FAT limit, including
 // book key, face ID, CRC and newline. Nine one-byte fields use hex pairs,
 // followed by one hex flag digit. FF is reserved for an inherited edge.
 // The high bit selects Quiet page. Older records leave it clear.
 const VERSION: u8 = 2;
-const INHERIT: u16 = 255;
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct Stored {
-    face: u64,
-    style: TextStyle,
-    layout: LayoutOptions,
-    justified: bool,
-    quiet: bool,
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Record {
     version: u8,
     book: Option<BookId>,
     // None is a durable reset. Legacy records remain available to older readers.
     value: Option<Stored>,
-}
-
-fn compact(payload: &str) -> Option<Stored> {
-    if payload.len() != 35 || !payload.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return None;
-    }
-    let face = u64::from_str_radix(&payload[..16], 16).ok()?;
-    let mut rest = &payload[16..];
-    let mut px = || {
-        let (field, tail) = rest.split_at(2);
-        rest = tail;
-        u16::from_str_radix(field, 16).ok()
-    };
-    let style = TextStyle {
-        font_size: px()?,
-        margin: px()?,
-        line_gap: px()?,
-    };
-    let edge = |n| (n != INHERIT).then_some(n);
-    let flags = u8::from_str_radix(&payload[34..], 16).ok()?;
-    let layout = LayoutOptions {
-        left: edge(px()?),
-        right: edge(px()?),
-        top: edge(px()?),
-        bottom: edge(px()?),
-        paragraph_gap: px()?,
-        indent: px()?,
-        bold: flags & 2 != 0,
-        hyphenate: flags & 4 != 0,
-    };
-    Some(Stored {
-        face,
-        style,
-        layout,
-        justified: flags & 1 != 0,
-        quiet: flags & 8 != 0,
-    })
 }
 
 fn legacy(payload: &str) -> Option<Stored> {
@@ -120,7 +72,7 @@ fn decode(text: &str) -> Option<Record> {
         let stored = if version == 1 {
             legacy(payload)?
         } else {
-            compact(payload)?
+            Stored::decode(payload)?
         };
         if !valid(stored.style) || !valid_layout(stored.layout) {
             return None;
@@ -164,29 +116,9 @@ fn save(root: &Path, record: Record) -> io::Result<()> {
         .book
         .map_or_else(|| "global".into(), |id| id.to_string());
     let fields = match record.value {
-        Some(Stored {
-            face,
-            style,
-            layout,
-            justified,
-            quiet,
-        }) => {
-            let flags = u8::from(justified)
-                | (u8::from(layout.bold) << 1)
-                | (u8::from(layout.hyphenate) << 2)
-                | (u8::from(quiet) << 3);
-            format!(
-                "{VERSION} {scope} {face:016x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{flags:x}",
-                style.font_size,
-                style.margin,
-                style.line_gap,
-                layout.left.unwrap_or(INHERIT),
-                layout.right.unwrap_or(INHERIT),
-                layout.top.unwrap_or(INHERIT),
-                layout.bottom.unwrap_or(INHERIT),
-                layout.paragraph_gap,
-                layout.indent
-            )
+        Some(value) => {
+            let packed = value.encode().ok_or(io::ErrorKind::InvalidInput)?;
+            format!("{VERSION} {scope} {packed}")
         }
         None => format!("{VERSION} {scope} inherit"),
     };

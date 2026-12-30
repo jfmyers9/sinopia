@@ -4,9 +4,11 @@ use super::{
     Button, Display, Event, Frame, Gesture, Host, Reader, Result, State, View, footer, io,
     review::screen::{Screen, Target},
 };
-use alloc::{boxed::Box, format, string::String};
+use alloc::{boxed::Box, format};
 use sinopia_core::{Input, ReadingPosition, TextReader, selection::Selection};
-use sinopia_device::annotations::{MAX_EXCERPT_BYTES, Mark, Marks};
+use sinopia_device::annotations::{
+    Filter, Mark, Marks, bookmark, highlight, mark, page_excerpt as excerpt,
+};
 
 mod list;
 use list::{CLOSE, List};
@@ -36,55 +38,12 @@ enum Action {
     Contents,
 }
 
-fn chapter(pos: ReadingPosition) -> usize {
-    pos.chapter.map_or(0, |c| c as usize + 1)
-}
-fn excerpt(text: &str) -> String {
-    let mut s = String::new();
-    if s.try_reserve_exact(MAX_EXCERPT_BYTES).is_err() {
-        return s;
-    }
-    for c in text.chars() {
-        if s.len() + c.len_utf8() > MAX_EXCERPT_BYTES {
-            break;
-        }
-        if c.is_whitespace() || c.is_control() {
-            if !s.is_empty() && !s.ends_with(' ') {
-                s.push(' ');
-            }
-        } else {
-            s.push(c);
-        }
-    }
-    s
-}
-fn mark(reader: &TextReader<'_>, start: ReadingPosition, end: Option<u64>) -> Option<Mark> {
-    let pos = reader.position();
-    if start.chapter != pos.chapter {
-        return None;
-    }
-    let page = reader.page_text();
-    let a = usize::try_from(start.byte_offset.checked_sub(pos.byte_offset)?).ok()?;
-    let b = if let Some(end) = end {
-        usize::try_from(end.checked_sub(pos.byte_offset)?).ok()?
-    } else {
-        page.len()
-    };
-    Some(Mark {
-        start,
-        end,
-        excerpt: excerpt(page.get(a..b)?),
-    })
-}
-
 impl Panel {
     fn entries(&self) -> &[Mark] {
         self.marks.as_ref().map_or(&[], Marks::entries)
     }
     fn bookmark(&self) -> Option<usize> {
-        self.entries()
-            .iter()
-            .position(|m| m.start == self.anchor && m.end.is_none())
+        bookmark(self.entries(), self.anchor)
     }
     // Row numbers are identical for hit-testing, focus and painting.
     fn enabled(&self, i: usize, reader: &TextReader<'_>) -> bool {
@@ -110,13 +69,7 @@ impl Panel {
                 return Ok(footer::picker(frame, s.anchored())?);
             }
             Page::Main => return self.draw_list(frame, reader),
-            Page::Detail(i) => {
-                if self.entries()[*i].end.is_some() {
-                    "Highlight"
-                } else {
-                    "Bookmark"
-                }
-            }
+            Page::Detail(i) => self.entries()[*i].kind(),
             Page::Remove(_) => "Remove passage?",
             Page::Progress => "Reading progress",
         };
@@ -125,7 +78,15 @@ impl Panel {
         match self.page {
             Page::Detail(i) | Page::Remove(i) => {
                 let m = &entries[i];
-                screen.center(152, 26, &format!("Chapter {}", chapter(m.start)))?;
+                // EPUB headings can exceed the strict single-line sync label.
+                sinopia_core::controls::bookshelf::Labels::new(crate::x4::UI_FONT)?.line(
+                    screen.frame,
+                    26.,
+                    &m.chapter_label(reader),
+                    46..434,
+                    152,
+                    true,
+                );
                 screen.passage(262, &m.excerpt)?;
             }
             Page::Progress => {
@@ -237,6 +198,9 @@ impl Panel {
             Page::Main | Page::Progress => Action::Close,
             Page::Select(_) => self.go(Page::Main, 1),
             Page::Detail(_) => self.go(Page::Main, self.list.last),
+            Page::Remove(_) if core::mem::take(&mut self.list.held) => {
+                self.go(Page::Main, self.list.last)
+            }
             Page::Remove(i) => self.go(Page::Detail(i), 4),
         }
     }
@@ -281,17 +245,8 @@ impl Panel {
                     };
                 }
                 Key(Button::Middle) | Touch(Tap(386..480, 748..800)) => {
-                    let range = s.range();
-                    let pos = reader.position();
-                    let start = ReadingPosition {
-                        byte_offset: pos.byte_offset + range.start as u64,
-                        ..pos
-                    };
-                    return self.add(mark(
-                        reader,
-                        start,
-                        Some(pos.byte_offset + range.end as u64),
-                    ));
+                    let record = highlight(reader, s);
+                    return self.add(record);
                 }
                 _ => return Action::None,
             }

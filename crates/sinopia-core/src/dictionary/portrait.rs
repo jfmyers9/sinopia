@@ -5,7 +5,6 @@ use super::{
     line_len,
 };
 use core::ops::Range;
-use unicode_segmentation::UnicodeSegmentation;
 
 type Face<'a> = PxScaleFont<FontRef<'a>>;
 
@@ -115,8 +114,7 @@ pub(super) fn picker_command(x: u16, y: u16) -> Option<Command> {
 pub(super) fn picker(
     frame: &mut Frame,
     ui_font: &[u8],
-    page: &str,
-    word: &Range<usize>,
+    word: super::Word<'_>,
 ) -> Result<(), TextError> {
     let font = FontRef::try_from_slice(ui_font)
         .map_err(|_| TextError::InvalidFont)?
@@ -128,10 +126,9 @@ pub(super) fn picker(
         }
     }
     Rect::new(52, 308, 376, 184).box_outline(frame);
-    Rect::new(64, 313, 352, 56).label(frame, &font, &page[word.clone()]);
+    Rect::new(64, 313, 352, 56).label(frame, &font, word.text);
     let font = font.with_scale(26.0);
-    let previous = page[..word.start].unicode_words().next().is_some();
-    let next = page[word.end..].unicode_words().next().is_some();
+    let (previous, next) = (word.previous, word.next);
     if previous {
         PREVIOUS.button(frame, &font, "Previous word", false);
     } else if next {
@@ -178,6 +175,9 @@ impl Summary {
             highlights: highlights && kind == Kind::Entry,
         }
     }
+    pub(super) fn source(&self) -> Rect {
+        Rect::new(20, self.y + 17, 133, 52)
+    }
     fn close(&self) -> Rect {
         Rect::new(390, self.y + 12, 68, 64)
     }
@@ -220,7 +220,14 @@ impl Summary {
         }
         None
     }
-    pub(super) fn draw(&self, frame: &mut Frame, panel: &mut Panel<'_>, word: &str, body: &str) {
+    pub(super) fn draw(
+        &self,
+        frame: &mut Frame,
+        panel: &mut Panel<'_>,
+        word: &str,
+        body: &str,
+        source: Option<u8>,
+    ) {
         for y in self.y..self.y + Self::HEIGHT {
             let border = if self.y == 0 {
                 y + 3 >= Self::HEIGHT
@@ -232,7 +239,17 @@ impl Summary {
             }
         }
         let title = panel.font.clone().with_scale(42.);
-        Rect::new(14, self.y + 12, 366, 64).label(frame, &title, word);
+        if let Some(slot) = source {
+            self.source().button(
+                frame,
+                &title.clone().with_scale(22.),
+                &alloc::format!("Dict. {}  ›", slot + 1),
+                false,
+            );
+            Rect::new(157, self.y + 12, 230, 64).label(frame, &title.clone().with_scale(38.), word);
+        } else {
+            Rect::new(14, self.y + 12, 366, 64).label(frame, &title, word);
+        }
         let close = self.close();
         for i in 0..23 {
             for d in 0..3 {
@@ -456,6 +473,14 @@ mod tests {
         // nor a long press on a button can accidentally submit a lookup.
         assert!(reader.page_byte_at(53, 342).is_some());
         assert_eq!(tap(&mut overlay, 53, 342), None);
+        // A native picker leaves the same word exposed on a fixed panel.
+        let mut native = DictionaryOverlay::default();
+        native.open(&reader);
+        assert_eq!(
+            native.select_word_at(&reader, 53, 342),
+            Some(Command::Select)
+        );
+        assert_eq!(native.select_word_at(&reader, 1, 1), None);
         assert_eq!(overlay.touch_command(&reader, &frame, Hold(330, 450)), None);
         assert_eq!(tap(&mut overlay, 330, 400), Some(Command::Down));
         assert_eq!(

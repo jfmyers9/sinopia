@@ -219,9 +219,39 @@ impl<'a> Pending<'a> {
     }
 }
 
+/// A canonical, lower-case Tailscale HTTPS machine name without port or scheme.
+pub fn tailnet_host(name: &str) -> bool {
+    name.strip_suffix(".ts.net")
+        .and_then(|prefix| prefix.split_once('.'))
+        .is_some_and(|(machine, tailnet)| dns_label(machine) && dns_label(tailnet))
+}
+
+fn dns_label(label: &str) -> bool {
+    (1..=63).contains(&label.len())
+        && !label.starts_with('-')
+        && !label.ends_with('-')
+        && !label.starts_with("xn--")
+        && label
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_canonical_tailnet_hosts_are_accepted() {
+        assert!(tailnet_host("shelf-1.reader.ts.net"));
+        for host in [
+            "Shelf.reader.ts.net",
+            "shelf.Reader.ts.net",
+            "XN--ab.reader.ts.net",
+            "xn--ab.reader.ts.net",
+        ] {
+            assert!(!tailnet_host(host));
+        }
+    }
 
     const LOCAL: ReadingPosition = ReadingPosition {
         chapter: Some(1),

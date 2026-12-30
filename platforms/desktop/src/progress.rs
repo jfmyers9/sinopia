@@ -5,6 +5,7 @@ pub(crate) fn draw_figures(reader: &sinopia_core::TextReader<'_>, frame: &mut Fr
 }
 #[cfg(target_os = "macos")]
 mod accessibility;
+mod dictionary;
 mod figures;
 mod illustration;
 mod journal;
@@ -871,6 +872,10 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
             return self.image_changed(change);
         }
         match key {
+            Shortcut::Order if self.tools.showing_marks() => {
+                let filter = self.tools.next_filter();
+                self.reader_action(ReaderAction::PassageFilter(filter), frame)
+            }
             Shortcut::Notebook => self.edit_note(),
             Shortcut::Rescan if !self.menu_open() => self.retry_command(),
             Shortcut::Reader(action) => self.reader_action(action, frame),
@@ -1015,15 +1020,42 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
             };
             command
         } else if self.overlay.is_open() {
-            let Some(command) = self
-                .overlay
-                .touch_command(self.screen.reader(), frame, gesture)
-            else {
+            // The word picker leaves the page behind it interactive. Only
+            // unclaimed contacts inside that page may select another word.
+            let command = if let Some(layout) = self.lookup.layout.get_mut().as_ref()
+                && let Gesture::Tap(x, y) | Gesture::Hold(x, y) = gesture
+            {
+                if let Some(hit) = layout.hit(x, y) {
+                    return if matches!(gesture, Gesture::Tap(..)) {
+                        self.dictionary_hit(hit, frame)
+                    } else {
+                        Change::None
+                    };
+                }
+                let Some((x, y)) = layout.viewport.page_point(frame, x, y) else {
+                    return Change::None;
+                };
+                self.overlay.select_word_at(self.screen.reader(), x, y)
+            } else {
+                self.overlay
+                    .touch_command(self.screen.reader(), frame, gesture)
+            };
+            let Some(command) = command else {
                 return Change::None;
             };
             command
-        } else if self.summary.is_some() {
+        } else if let Some(summary) = &mut self.summary {
+            use crate::library::dashboard::Action;
             match gesture {
+                Gesture::Tap(x, y) if summary.dashboard.visible() => {
+                    match summary.dashboard.tap(x, y) {
+                        Action::Back => Command::Back,
+                        Action::Session => Command::Down,
+                        Action::Book => Command::Up,
+                        Action::Pick => return self.overlay_changed(Change::Redraw),
+                        Action::Miss => return Change::None,
+                    }
+                }
                 Gesture::Tap(x, y)
                     if usize::from(x) < frame.width() && usize::from(y) < frame.height() =>
                 {
@@ -1034,7 +1066,17 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
                 _ => return Change::None,
             }
         } else if self.screen.menu_open() {
-            let Some(command) = self.screen.type_touch(frame, gesture) else {
+            let action = if self.typography.is_some()
+                && let Some(inspector) =
+                    crate::typography::inspector::Inspector::new(frame, &self.screen, false)
+            {
+                inspector
+                    .hit(gesture)
+                    .and_then(|(index, right)| self.screen.type_row(index, right))
+            } else {
+                self.screen.type_touch(frame, gesture)
+            };
+            let Some(command) = action else {
                 return Change::None;
             };
             command
@@ -1101,6 +1143,21 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
                 TocAction::Closed => self.close_list(),
                 TocAction::Jump(index) => self.choose_destination(index),
             };
+        }
+        if self.overlay.is_open()
+            && matches!(
+                command,
+                Command::Up | Command::Down | Command::Left | Command::Right
+            )
+            && let Some(page) = self
+                .lookup
+                .layout
+                .get_mut()
+                .as_ref()
+                .and_then(|l| l.current(&self.overlay))
+        {
+            let change = self.overlay.turn_definition(page, command);
+            return self.overlay_changed(change);
         }
         if self.overlay.is_open()
             && command == Command::Select
@@ -1214,6 +1271,40 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
         }
     }
 
+    fn paint_window(
+        &self,
+        pixels: &mut [u32],
+        width: usize,
+        paper: u32,
+        ink: u32,
+        page: crate::window::Viewport,
+    ) -> crate::window::InputSpace {
+        use crate::window::InputSpace;
+        if self.overlay.is_open() && self.recovery.prompt.is_none() {
+            return self.paint_dictionary(pixels, width, paper, ink, page);
+        }
+        if self.tools.passage_panel() && self.recovery.prompt.is_none() {
+            return self
+                .tools
+                .paint_passages(&self.screen, pixels, width, paper, ink);
+        }
+        if let Some(summary) = &self.summary
+            && self.recovery.prompt.is_none()
+        {
+            summary.paint(
+                pixels,
+                width,
+                self.screen.scale_percent() as f32 / 100.,
+                paper,
+                ink,
+            );
+            if summary.dashboard.visible() {
+                return InputSpace::window(pixels, width);
+            }
+        }
+        InputSpace::Page
+    }
+
     fn paint_color(
         &self,
         frame: &Frame,
@@ -1278,6 +1369,16 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
             Ok(false) => {}
             Err(error) => eprintln!("sinopia: could not draw dictionary: {error}"),
         }
+        if let Some(panel) = &self.advanced {
+            return panel.draw(frame, &self.screen);
+        }
+        if self.screen.menu_open()
+            && let Some(types) = self.typography
+            && let Some(inspector) =
+                crate::typography::inspector::Inspector::new(frame, &self.screen, false)
+        {
+            return inspector.basic(frame, &self.screen, types);
+        }
         if (self.menu_open() || !self.navigation.render_links(&self.screen, frame))
             && let Err(error) = self.screen.render(frame, DEFAULT_FONT)
         {
@@ -1285,10 +1386,6 @@ impl<S: DesktopStore<Error: Display>, F: EventSink> WindowView for ReadingView<'
         }
         if !self.menu_open() {
             self.previews.draw(self.screen.reader(), frame);
-        }
-        if let Some(panel) = &self.advanced {
-            panel.draw(frame);
-            return;
         }
         if let Some(summary) = &self.summary
             && let Err(error) = summary.draw(frame)
@@ -1787,6 +1884,109 @@ mod tests {
             view.events.log.iter().map(|e| e.cause).collect::<Vec<_>>(),
             [Cause::Open, Cause::Hidden, Cause::Jump, Cause::Shown]
         );
+    }
+
+    #[test]
+    fn typography_inspector_previews_without_saving_or_advancing_the_book() {
+        use crate::typography::{Overrides, Typography};
+        for (factor, portrait) in [(1u16, false), (2, false), (1, true), (2, true)] {
+            let (width, height, left, top, advanced_top) = if portrait {
+                (640, 860, 118, 320, 260)
+            } else {
+                (1080, 740, 676, 0, 0)
+            };
+            let root = tempfile::tempdir().unwrap();
+            let k = usize::from(factor);
+            let mut frame = Frame::new(width * factor, height * factor, usize::MAX).unwrap();
+            let types = Typography::load(
+                &frame,
+                24,
+                Overrides::default(),
+                Some(root.path().to_owned()),
+            )
+            .unwrap();
+            let (font, style) = types.layout_scaled(100 * factor);
+            let reader = TextReader::new(
+                include_str!("../tests/fixtures/the-tide-clock.txt"),
+                font,
+                &frame,
+                style,
+            )
+            .unwrap();
+            let mut screen = types.screen_scaled(reader, 100 * factor);
+            let anchor = ReadingPosition {
+                chapter: None,
+                byte_offset: 345,
+            };
+            assert!(screen.restore(anchor).unwrap());
+            let mut view = ReadingView::new(
+                screen,
+                Some(Writes::default()),
+                false,
+                None,
+                TestSink::default(),
+            )
+            .unwrap()
+            .with_typography(&types);
+            view.lifecycle(Cause::Open);
+            let tap = |x: u16, y: u16| Gesture::Tap(x * factor, y * factor);
+            let sample = |f: &Frame| {
+                if portrait {
+                    return f.pixels()[..220 * k * f.stride()].to_vec();
+                }
+                f.pixels()
+                    .chunks_exact(f.stride())
+                    .flat_map(|row| row[..676 * k].iter().copied())
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(view.command(Command::Menu, &frame), Change::Opened);
+            view.draw(&mut frame);
+            let before = sample(&frame);
+            assert_eq!(view.touch(tap(130, 133), &frame), Change::None);
+            assert_eq!(
+                view.touch(tap(left + 358, top + 138), &frame),
+                Change::Redraw
+            );
+            view.draw(&mut frame);
+            assert!(sample(&frame) != before);
+            assert_eq!(view.screen.menu_size(), Some(25));
+            assert_eq!(
+                view.touch(tap(left + 71, top + 423), &frame),
+                Change::Closed
+            );
+            assert!(!root.path().join("typography-v1").exists());
+            assert_eq!(
+                view.shortcut(Shortcut::Reader(ReaderAction::Advanced), &frame),
+                Change::Opened
+            );
+            view.draw(&mut frame);
+            assert!(sample(&frame) == before);
+            assert_eq!(
+                view.touch(tap(left + 358, advanced_top + 154), &frame),
+                Change::Redraw
+            );
+            view.draw(&mut frame);
+            assert!(sample(&frame) != before);
+            assert_eq!(view.command(Command::Select, &frame), Change::Reflow);
+            assert_eq!(
+                view.screen.reader().layout_options().left,
+                Some(31 * factor)
+            );
+            assert!(root.path().join("layout-v1").is_file());
+            assert_eq!(view.screen.anchor(), anchor);
+            assert!(view.store.as_ref().unwrap().0.is_empty());
+            assert_eq!(
+                view.events.log.iter().map(|e| e.cause).collect::<Vec<_>>(),
+                [
+                    Cause::Open,
+                    Cause::Hidden,
+                    Cause::Shown,
+                    Cause::Hidden,
+                    Cause::Reflow,
+                    Cause::Shown
+                ]
+            );
+        }
     }
 
     #[test]

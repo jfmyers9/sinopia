@@ -170,6 +170,15 @@ fn step(app: &mut App<'_>, panel: &mut Panel, event: Event) {
     app.step(panel, event, &SHELF_LABELS).unwrap();
 }
 
+fn expected_source(overlay: &mut DictionaryOverlay, row: usize) {
+    use sinopia_core::dictionary::SlotSelection;
+    let SlotSelection::Choose(mut picker) = SlotSelection::probe(|i| matches!(i, 0 | 3)) else {
+        unreachable!()
+    };
+    assert!(picker.focus_row(row));
+    overlay.set_sources(picker);
+}
+
 fn choose(app: &mut App<'_>, panel: &mut Panel) {
     let before = panel.updates;
     step(app, panel, GREEN);
@@ -328,6 +337,7 @@ fn mounted_lookup_across_interruption_and_reboot() {
     assert!(!app.session().tools().loading());
     let mut reference = Limits::embedded().frame(480, 800).unwrap();
     let mut message = DictionaryOverlay::default();
+    expected_source(&mut message, 0);
     message.open_at(app.session().reader(), 110, 50);
     message.message_at_selection(
         "Missing .idx file. Add the matching uncompressed index next to the .ifo file.",
@@ -395,6 +405,7 @@ fn mounted_lookup_across_interruption_and_reboot() {
     // selected slot and final record without reusing filesystem lookup.
     let reader = app.session().reader();
     let mut overlay = DictionaryOverlay::default();
+    expected_source(&mut overlay, 1);
     overlay.open(reader);
     overlay.command(Command::Down, reader, &reference, SERIF, |_| unreachable!());
     overlay.lookup_selected(reader, |word| {

@@ -1,6 +1,9 @@
 //! Single-origin BookOrbit GET. Only catalog credentials enter this path.
 use super::{Budget, Error, Result, http, with_operation};
-use sinopia_esp32::x4::connect::Form;
+use sinopia_esp32::x4::{
+    connect::Form,
+    daily::catalog::{DEVICE_EPUB_BYTES, MAX_FEED_BYTES, ROOT, valid_basic_credentials},
+};
 
 pub(super) struct Get<'a> {
     path: &'a str,
@@ -23,10 +26,9 @@ pub(in super::super) fn catalog(
     budget.check()?;
     let (ssid, wifi, origin, user, password) = form.fields();
     if !valid_path(path)
-        || form.public_catalog() != user.is_empty()
-        || user.contains(':')
+        || (form.public_catalog() && (!user.is_empty() || !password.is_empty()))
+        || (!form.public_catalog() && !valid_basic_credentials(user, password))
         || user.len() > 256
-        || password.is_empty() != user.is_empty()
         || password.len() > 512
         || user
             .bytes()
@@ -67,7 +69,7 @@ fn valid_path(value: &str) -> bool {
         return false;
     }
     let (path, query) = value.split_once('?').unwrap_or((value, ""));
-    let Some(suffix) = path.strip_prefix("/api/v1/opds") else {
+    let Some(suffix) = path.strip_prefix(ROOT) else {
         return false;
     };
     let safe = |b: u8| b.is_ascii_alphanumeric() || b"-._~".contains(&b);
@@ -102,9 +104,9 @@ fn valid_path(value: &str) -> bool {
 impl Get<'_> {
     pub(super) fn limit(&self) -> usize {
         if self.epub {
-            32 * 1024 * 1024
+            DEVICE_EPUB_BYTES
         } else {
-            64 * 1024
+            MAX_FEED_BYTES
         }
     }
 

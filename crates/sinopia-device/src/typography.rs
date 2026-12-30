@@ -7,9 +7,11 @@ use sinopia_core::{
 use std::rc::Rc;
 
 mod installed;
+mod packed;
 mod records;
 pub use installed::{InstallError, face_id, install, install_live, installed};
-pub use records::{load, save};
+pub use packed::PackedType;
+pub use records::{load, load_draft, save, save_compact, save_draft};
 
 pub const SANS: &[u8] = sinopia_fonts::SANS;
 

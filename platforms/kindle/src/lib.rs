@@ -5,6 +5,10 @@ extern crate alloc;
 #[cfg(feature = "filesystem")]
 extern crate std;
 
+#[cfg(feature = "bookorbit")]
+mod bookorbit;
+#[cfg(feature = "filesystem")]
+mod dictionary;
 #[cfg(feature = "filesystem")]
 pub mod filesystem;
 #[cfg(feature = "filesystem")]
@@ -13,6 +17,8 @@ mod notes;
 mod passages;
 #[cfg(feature = "filesystem")]
 mod tools;
+#[cfg(feature = "filesystem")]
+mod typography;
 
 use alloc::rc::Rc;
 use core::fmt;
@@ -35,6 +41,8 @@ pub enum Event {
     /// Present the retained frame before resuming the reading clock.
     #[cfg(feature = "filesystem")]
     Wake,
+    #[cfg(feature = "bookorbit")]
+    Network,
 }
 
 /// Simulator defaults match the desktop profiles. A host can supply its own.
@@ -124,7 +132,18 @@ impl<H: Host> Context<'_, H> {
             return input
                 .zip(library.tools.active.as_mut())
                 .map(|(input, active)| {
-                    active.dispatch(input, screen, frame, _font, &mut library.tools.passages)
+                    active.dispatch(
+                        input,
+                        screen,
+                        frame,
+                        _font,
+                        tools::Panels {
+                            passages: &mut library.tools.passages,
+                            prefs: library.tools.prefs,
+                            #[cfg(feature = "bookorbit")]
+                            orbit: library.tools.orbit.as_mut(),
+                        },
+                    )
                 })
                 .transpose()
                 .map_err(Error::Book);
@@ -143,22 +162,51 @@ impl<H: Host> Context<'_, H> {
 
     fn present<D: Display>(
         &mut self,
-        screen: &ReaderScreen<'_>,
+        screen: &mut ReaderScreen<'_>,
         frame: &mut Frame,
         font: &[u8],
         display: &mut D,
     ) -> Result<(), Error<D::Error, H::Error>> {
         self.draw(screen, frame, font)
             .map_err(|e| Error::Book(EpubError::Layout(e)))?;
-        display.present(frame).map_err(Error::Display)
+        display.present(frame).map_err(Error::Display)?;
+        #[cfg(feature = "filesystem")]
+        if let Some(lib) = &mut self.library
+            && lib.tools.prefs.is_some()
+        {
+            lib.tools.progress = Some((
+                screen.reader().book_id(),
+                screen.anchor(),
+                screen.reader().progress().book_permille,
+            ));
+        }
+        Ok(())
     }
 
     fn draw(
         &mut self,
-        screen: &ReaderScreen<'_>,
+        screen: &mut ReaderScreen<'_>,
         frame: &mut Frame,
         font: &[u8],
     ) -> Result<(), TextError> {
+        #[cfg(feature = "bookorbit")]
+        if let Some(orbit) = self
+            .library
+            .as_ref()
+            .and_then(|lib| lib.tools.orbit.as_ref())
+            && orbit.active()
+        {
+            return orbit.draw(frame, font);
+        }
+        #[cfg(feature = "filesystem")]
+        if let Some(editor) = self
+            .library
+            .as_ref()
+            .and_then(|lib| lib.tools.active.as_ref())
+            .and_then(|a| a.typography.as_ref())
+        {
+            return editor.draw(screen, frame);
+        }
         #[cfg(feature = "filesystem")]
         if let Some(library) = &self.library
             && library.tools.passages.draw(screen, frame, font)?
@@ -169,14 +217,34 @@ impl<H: Host> Context<'_, H> {
         if let Some(library) = &mut self.library
             && let Some(active) = &mut library.tools.active
             && (active.notes.draw(screen, frame, font)?
+                || (library.tools.prefs.is_some()
+                    && dictionary::draw(&active.tools, screen.reader(), frame, font)?)
                 || active.tools.draw(screen.reader(), frame, font)?)
         {
             return Ok(());
         }
+        #[cfg(feature = "filesystem")]
+        if self
+            .library
+            .as_ref()
+            .is_some_and(|lib| lib.tools.prefs.is_some())
+            && !screen.menu_open()
+        {
+            screen.index_chapter(64);
+        }
         screen.render(frame, font)?;
         #[cfg(feature = "filesystem")]
-        if self.library.is_some() && !screen.menu_open() {
+        if let Some(lib) = &self.library
+            && !screen.menu_open()
+        {
             screen.reader().underline_links(frame);
+            if let Some(p) = lib.tools.prefs {
+                p.footer(
+                    frame,
+                    screen,
+                    lib.tools.passages.bookmark(screen.anchor()).is_some(),
+                )?;
+            }
         }
         Ok(())
     }
@@ -258,12 +326,29 @@ impl Profile {
         mut context: Context<'_, H>,
         mut inputs: impl Iterator<Item = Event>,
     ) -> Result<(ReadingPosition, End), Error<D::Error, H::Error>> {
+        #[cfg(feature = "filesystem")]
+        let font = if context
+            .library
+            .as_ref()
+            .is_some_and(|lib| lib.tools.prefs.is_some())
+        {
+            sinopia_device::typography::SANS
+        } else {
+            font
+        };
         let id = screen.reader().book_id();
         #[cfg(feature = "filesystem")]
         if let Some(library) = &mut context.library {
-            library.tools.passages = passages::Passages::load(library.tools.root(), &mut screen);
+            library.tools.passages = passages::Passages::load(
+                library.tools.root(),
+                &mut screen,
+                library.tools.prefs.is_some()
+                    && frame.format() == sinopia_core::PixelFormat::Gray8
+                    && frame.width() >= 900
+                    && frame.height() >= 1200,
+            );
         }
-        context.present(&screen, frame, font, display)?;
+        context.present(&mut screen, frame, font, display)?;
         let mut shown = screen.anchor();
         context.event(id, shown, Cause::Open);
         let mut session = Session::default();
@@ -275,7 +360,7 @@ impl Profile {
                     return Ok((shown, End::Back));
                 }
                 if effects.refresh != Refresh::None {
-                    context.present(&screen, frame, font, display)?;
+                    context.present(&mut screen, frame, font, display)?;
                     shown = screen.anchor();
                 }
                 for cause in effects.events.into_iter().flatten() {
@@ -291,7 +376,7 @@ impl Profile {
                         .map_err(Error::Store)?;
                     #[cfg(feature = "filesystem")]
                     if let Some(library) = &context.library {
-                        (library.save_typography)(library.tools.root(), id, screen.settings())
+                        (library.save_typography)(library.tools.root(), id, screen.type_draft())
                             .map_err(Error::Store)?;
                     }
                 }

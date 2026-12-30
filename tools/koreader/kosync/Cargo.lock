@@ -246,10 +246,12 @@ dependencies = [
 name = "sinopia-device"
 version = "0.1.0"
 dependencies = [
+ "png",
  "sinopia-core",
  "sinopia-fonts",
  "sinopia-statistics",
  "sinopia-storage",
+ "zune-jpeg",
 ]
 
 [[package]]

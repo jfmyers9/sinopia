@@ -3,7 +3,7 @@
 use super::{Form, Path, Reply, TransportError, network};
 use sinopia_esp32::{
     sdcard::import::{Acquisition, Download},
-    x4::daily::catalog::parse,
+    x4::daily::catalog::{MAX_FEED_BYTES, parse},
 };
 use std::io::{self, ErrorKind};
 
@@ -127,7 +127,7 @@ pub(super) fn get(
         if cancel() || failed {
             return false;
         }
-        if chunk.len() > 65536 - data.len() || data.try_reserve(chunk.len()).is_err() {
+        if chunk.len() > MAX_FEED_BYTES - data.len() || data.try_reserve(chunk.len()).is_err() {
             failed = true;
         } else {
             data.extend_from_slice(chunk);

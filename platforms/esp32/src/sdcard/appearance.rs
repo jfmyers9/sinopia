@@ -6,7 +6,10 @@ use crate::{
 };
 use sinopia_core::{
     Input, LayoutOptions, TextStyle,
-    controls::{TypeCatalog, TypeSettings},
+    controls::{
+        TypeCatalog, TypeSettings,
+        type_draft::{Bounds, Field as Setting, TypeDraft},
+    },
     touch::Gesture,
 };
 
@@ -28,6 +31,14 @@ pub(crate) struct Preferences {
 }
 
 impl Preferences {
+    fn typography(self) -> TypeDraft {
+        TypeDraft {
+            settings: self.settings,
+            layout: self.layout,
+            justified: self.justified,
+        }
+    }
+
     fn default_layout() -> LayoutOptions {
         LayoutOptions {
             hyphenate: true,
@@ -56,51 +67,43 @@ pub(crate) enum Action {
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Field {
-    Size,
-    Face,
-    Margin,
-    Gap,
-    Alignment,
+    Type(Setting),
     Secondary,
     PageMode,
     QuickWeight,
-    Left,
-    Right,
-    Top,
-    Bottom,
-    ParagraphGap,
-    Indent,
-    Weight,
-    Hyphens,
     ClearLayout,
+    ShowPreview,
 }
 
 use Field::*;
+use Setting::*;
 
 // Keep the familiar five chords from Size to Install / Use defaults.
 // Touch controls share their bounds with the renderer.
 const ROWS: [(Field, usize); 5] = [
-    (Size, 224),
-    (Face, 160),
-    (Margin, 416),
-    (Gap, 352),
-    (Alignment, 480),
+    (Type(Size), 224),
+    (Type(Face), 160),
+    (Type(Margin), 416),
+    (Type(Gap), 352),
+    (Type(Alignment), 480),
 ];
 const ADVANCED: [(Field, usize); 8] = [
-    (Left, 128),
-    (Right, 192),
-    (Top, 256),
-    (Bottom, 320),
-    (ParagraphGap, 384),
-    (Indent, 448),
-    (Weight, 512),
-    (Hyphens, 576),
+    (Type(Left), 128),
+    (Type(Right), 192),
+    (Type(Top), 256),
+    (Type(Bottom), 320),
+    (Type(ParagraphGap), 384),
+    (Type(Indent), 448),
+    (Type(Weight), 512),
+    (Type(Hyphens), 576),
 ];
 const MODE: usize = 544;
 const SWITCH: usize = 608;
 const SECONDARY: usize = 672;
 const HALF: usize = 26;
 const FONT_ROWS: usize = 8;
+const SMALLER: Rect = Rect(24, 712, 66, 72);
+const LARGER: Rect = Rect(182, 712, 66, 72);
 const PREVIEW: Rect = Rect(326, 10, 130, 56);
 const LEFT_BUTTON: Rect = Rect(24, 712, 208, 72);
 const RIGHT_BUTTON: Rect = Rect(248, 712, 208, 72);
@@ -153,7 +156,7 @@ impl Editor {
         Self {
             draft: prefs,
             book,
-            focus: Size,
+            focus: Type(Size),
             usb: false,
             preview: false,
             picker: None,
@@ -176,7 +179,7 @@ impl Editor {
     fn secondary(&mut self) -> Action {
         if self.advanced() {
             self.draft.layout = Preferences::default_layout();
-            self.focus = Left;
+            self.focus = Type(Left);
             Action::Redraw
         } else if self.book {
             Action::Reset
@@ -188,6 +191,14 @@ impl Editor {
     pub(crate) fn input(&mut self, event: Event, catalog: &dyn TypeCatalog) -> Action {
         if self.preview {
             return match event {
+                Event::Button(Button::Page(key)) => {
+                    self.adjust_type(Setting::Size, key == Input::Next, catalog)
+                }
+                Event::Touch(Gesture::Tap(x, y))
+                    if SMALLER.contains(x, y) || LARGER.contains(x, y) =>
+                {
+                    self.adjust_type(Setting::Size, LARGER.contains(x, y), catalog)
+                }
                 Event::Touch(Gesture::Tap(..)) | Event::Button(_) => {
                     self.preview = false;
                     Action::Redraw
@@ -200,11 +211,15 @@ impl Editor {
         }
         match event {
             Event::Button(Button::HoldMiddle) => Action::Cancel,
+            Event::Button(Button::Middle) if self.focus == ShowPreview => {
+                self.preview = true;
+                Action::Redraw
+            }
             Event::Button(Button::Middle) if matches!(self.focus, Secondary | ClearLayout) => {
                 self.secondary()
             }
             Event::Button(Button::Middle) if self.advanced() => {
-                self.focus = Size;
+                self.focus = Type(Size);
                 Action::Redraw
             }
             Event::Button(Button::Middle) => Action::Apply(self.draft),
@@ -215,9 +230,10 @@ impl Editor {
                 rows.find(|&&(field, _)| field == self.focus);
                 self.focus = match rows.next() {
                     Some(&(field, _)) => field,
-                    None if self.focus == ClearLayout => Size,
+                    None if self.focus == ClearLayout => ShowPreview,
+                    None if self.focus == ShowPreview => Type(Size),
                     None if self.advanced() => ClearLayout,
-                    None if matches!(self.focus, PageMode | QuickWeight) => Left,
+                    None if matches!(self.focus, PageMode | QuickWeight) => Type(Left),
                     None if self.focus != Secondary && (self.book || self.usb) => Secondary,
                     None => PageMode,
                 };
@@ -240,21 +256,21 @@ impl Editor {
                 }
                 if RIGHT_BUTTON.contains(x, y) {
                     if self.advanced() {
-                        self.focus = Size;
+                        self.focus = Type(Size);
                         return Action::Redraw;
                     }
                     return Action::Apply(self.draft);
                 }
                 if !self.advanced() {
                     if row(SWITCH).contains(x, y) {
-                        self.focus = Left;
+                        self.focus = Type(Left);
                         return Action::Redraw;
                     }
                     if (self.book || self.usb) && row(SECONDARY).contains(x, y) {
                         return self.secondary();
                     }
                     if row(160).contains(x, y) && catalog.font_count() > 0 {
-                        self.focus = Face;
+                        self.focus = Type(Face);
                         self.picker = Some(self.draft.settings.font);
                         return Action::Redraw;
                     }
@@ -269,7 +285,9 @@ impl Editor {
                     }
                     let options = match field {
                         PageMode | QuickWeight if self.advanced() => break,
-                        PageMode | Alignment | Weight | QuickWeight | Hyphens => choices(cy),
+                        PageMode | Type(Alignment) | Type(Weight) | QuickWeight | Type(Hyphens) => {
+                            choices(cy)
+                        }
                         _ => steps(cy),
                     };
                     if let Some(side) = options.iter().position(|rect| rect.contains(x, y)) {
@@ -330,54 +348,36 @@ impl Editor {
         }
     }
 
+    fn adjust_type(&mut self, field: Setting, right: bool, catalog: &dyn TypeCatalog) -> Action {
+        let mut draft = self.draft.typography();
+        let bounds = Bounds {
+            min_size: *SIZES.start(),
+            max_size: *SIZES.end(),
+            margin: MAX_MARGIN,
+            gap: MAX_GAP,
+            indent: MAX_INDENT,
+        };
+        if !draft.adjust(field, right, catalog, bounds) {
+            return Action::None;
+        }
+        self.draft.settings = draft.settings;
+        self.draft.layout = draft.layout;
+        self.draft.justified = draft.justified;
+        Action::Redraw
+    }
+
     fn adjust(&mut self, field: Field, right: bool, catalog: &dyn TypeCatalog) -> Action {
         let before = (self.focus, self.draft);
         self.focus = field;
-        let step = |n: u16, min, max| {
-            if right {
-                n.saturating_add(1)
-            } else {
-                n.saturating_sub(1)
-            }
-            .clamp(min, max)
-        };
-        let TypeSettings { font, style } = &mut self.draft.settings;
-        let layout = &mut self.draft.layout;
         match field {
-            Size => {
-                let size = step(style.font_size, *SIZES.start(), *SIZES.end());
-                *style = catalog.resized(*style, size);
-            }
-            Face => {
-                let count = catalog.font_count();
-                if count > 1 {
-                    *font = if right {
-                        font.saturating_add(1) % count
-                    } else {
-                        font.checked_sub(1).unwrap_or(count - 1)
-                    };
-                }
-            }
-            Margin => style.margin = step(style.margin, 0, MAX_MARGIN),
-            Gap => style.line_gap = step(style.line_gap, 0, MAX_GAP),
-            Alignment => self.draft.justified = right,
             PageMode => self.draft.quiet = right,
-            Left | Right | Top | Bottom => {
-                let edge = match field {
-                    Left => &mut layout.left,
-                    Right => &mut layout.right,
-                    Top => &mut layout.top,
-                    _ => &mut layout.bottom,
-                };
-                // Stepping back to the shared margin restores inheritance.
-                let px = step(edge.unwrap_or(style.margin), 0, MAX_MARGIN);
-                *edge = (px != style.margin).then_some(px);
+            Secondary | ClearLayout | ShowPreview => return Action::None,
+            QuickWeight => {
+                self.adjust_type(Weight, right, catalog);
             }
-            ParagraphGap => layout.paragraph_gap = step(layout.paragraph_gap, 0, MAX_GAP),
-            Indent => layout.indent = step(layout.indent, 0, MAX_INDENT),
-            QuickWeight | Weight => layout.bold = right,
-            Hyphens => layout.hyphenate = right,
-            Secondary | ClearLayout => return Action::None,
+            Type(setting) => {
+                self.adjust_type(setting, right, catalog);
+            }
         }
         if before == (self.focus, self.draft) {
             Action::None

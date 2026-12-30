@@ -33,9 +33,9 @@ impl Layout {
 
 const FILE: &str = "x4view.txt";
 const OPTIONS: [(Order, Layout, &str); 9] = [
-    (Order::Card, Layout::List, "v1 list card\n"),
-    (Order::Card, Layout::Grid, "v1 grid card\n"),
-    (Order::Card, Layout::Compact, "v1 compact card\n"),
+    (Order::Native, Layout::List, "v1 list card\n"),
+    (Order::Native, Layout::Grid, "v1 grid card\n"),
+    (Order::Native, Layout::Compact, "v1 compact card\n"),
     (Order::Ascending, Layout::List, "v1 list az\n"),
     (Order::Ascending, Layout::Grid, "v1 grid az\n"),
     (Order::Ascending, Layout::Compact, "v1 compact az\n"),

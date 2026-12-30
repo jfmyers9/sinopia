@@ -228,12 +228,10 @@ impl Details {
         for (n, action) in ROWS.into_iter().enumerate() {
             let y = 334 + 74 * n;
             let label = match action {
-                Read if row.progress.is_some() || row.fallback.starts_with("Resume") => {
-                    "Continue reading"
+                Read => {
+                    flags.open_action(row.progress.is_some() || row.fallback.starts_with("Resume"))
                 }
-                Read => "Open book",
-                Finished if flags.finished => "Mark as unfinished",
-                Finished => "Mark as finished",
+                Finished => flags.finished_action(),
                 Saved => "Saved passages",
                 Statistics => "Reading stats",
                 Sync => "Sync info",

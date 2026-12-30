@@ -6,17 +6,17 @@ use crate::sdcard::Session;
 use alloc::{
     boxed::Box,
     string::{String, ToString},
-    vec::Vec,
 };
 use sinopia_core::Input;
 use sinopia_device::{
     activity::{
+        BookWindow,
         calendar::{self, Period},
-        duration, saved_totals,
+        duration,
     },
     overview::OverviewScan,
 };
-use sinopia_storage::library::EpubShelf;
+
 use std::{io, path::Path};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -37,47 +37,14 @@ enum Key {
     Back,
 }
 
-struct Row {
-    time: String,
-    turns: String,
-    sessions: String,
-}
-
 #[derive(Default)]
 struct Books {
-    shelf: Option<EpubShelf<3>>,
-    rows: Vec<Row>,
+    window: Option<BookWindow<3>>,
     scan: Option<OverviewScan>,
     summary: Option<(String, String)>,
 }
 
 impl Books {
-    fn load(&mut self, root: &Path) {
-        self.rows.clear();
-        if let Some(shelf) = &self.shelf {
-            for book in shelf.books() {
-                let totals = book.id.map(|id| saved_totals(root, id));
-                self.rows.push(match totals {
-                    Some(Ok(Some(t))) => Row {
-                        time: duration(t.active_ms),
-                        turns: t.turns.to_string(),
-                        sessions: t.sessions.to_string(),
-                    },
-                    absent => Row {
-                        time: if matches!(absent, Some(Ok(None))) {
-                            "No history"
-                        } else {
-                            "Unavailable"
-                        }
-                        .into(),
-                        turns: "—".into(),
-                        sessions: "—".into(),
-                    },
-                });
-            }
-        }
-    }
-
     fn advance(&mut self) {
         let Some(scan) = &mut self.scan else { return };
         match scan.advance(16) {
@@ -121,14 +88,15 @@ impl Panel {
 
     fn earlier(&self) -> bool {
         if let Some(b) = &self.books {
-            return b.shelf.as_ref().is_some_and(|s| s.page_number() > 1);
+            return b.window.as_ref().is_some_and(|s| s.shelf.page_number() > 1);
         }
-        self.date.is_some() && self.offset < if self.tab == Tab::Month { 1 } else { 8 }
+        self.date
+            .is_some_and(|date| Period::can_go_back(date, self.tab == Tab::Month, self.offset))
     }
 
     fn later(&self) -> bool {
         if let Some(b) = &self.books {
-            return b.shelf.as_ref().is_some_and(|s| s.has_next_page());
+            return b.window.as_ref().is_some_and(|s| s.shelf.has_next_page());
         }
         self.offset > 0
     }
@@ -148,7 +116,14 @@ impl Panel {
                 .is_some_and(|b| b.scan.is_some())
                 .then_some(Key::More),
         )
-        .chain((0..self.books.as_ref().map_or(0, |b| b.rows.len())).map(Key::Book))
+        .chain(
+            (0..self
+                .books
+                .as_ref()
+                .and_then(|b| b.window.as_ref())
+                .map_or(0, |w| w.rows.len()))
+                .map(Key::Book),
+        )
         .chain(self.period.iter().flat_map(|p| {
             p.days
                 .iter()
@@ -173,7 +148,7 @@ impl Panel {
         if let Some(b) = &self.books {
             if (300..615).contains(&y) {
                 let index = (y - 300) / 105;
-                return (index < b.rows.len()).then_some(Key::Book(index));
+                return (index < b.window.as_ref()?.rows.len()).then_some(Key::Book(index));
             }
             if (212..280).contains(&y) && b.scan.is_some() {
                 return Some(Key::More);
@@ -237,12 +212,15 @@ impl Panel {
                 self.books = None;
                 if tab == Tab::Books {
                     let mut b = Box::new(Books {
-                        shelf: session.statistics_books().ok(),
+                        window: session
+                            .statistics_books()
+                            .and_then(|shelf| BookWindow::new(root, shelf))
+                            .ok(),
                         scan: OverviewScan::open(root).ok(),
                         ..Default::default()
                     });
                     b.advance();
-                    b.load(root);
+
                     self.books = Some(b);
                 } else if let Some(date) = self.date {
                     self.period = Period::load(root, date, tab == Tab::Month, 0)
@@ -252,21 +230,15 @@ impl Panel {
             }
             Key::Prev | Key::Next => {
                 if let Some(b) = &mut self.books {
-                    let shelf = b.shelf.as_mut()?;
+                    let window = b.window.as_mut()?;
                     let dir = if key == Key::Next {
                         Input::Next
                     } else {
                         Input::Previous
                     };
-                    shelf.focus_row(if key == Key::Next {
-                        shelf.books().len().saturating_sub(1)
-                    } else {
-                        0
-                    });
-                    if !matches!(shelf.step(dir), Ok(true)) {
+                    if !window.turn(root, dir).ok()? {
                         return None;
                     }
-                    b.load(root);
                 } else {
                     let offset = if key == Key::Prev {
                         self.offset + 1
@@ -338,16 +310,57 @@ mod tests {
         let mut p = Panel::new(&state);
         assert!(p.hit(220, 724).is_none());
         assert_eq!(p.tab, Tab::Week);
+        // Exercise a known week even on hosts without a wall clock.
+        let mut days = alloc::vec![calendar::Day::default();7];
+        days[1] = calendar::Day {
+            active_ms: 60_000,
+            turns: 4,
+        };
+        p.period = Some(Period {
+            title: "Jan 1 – Jan 7".into(),
+            weekday: 0,
+            days,
+            today: Some(3),
+        });
         p.draw(&mut frame).unwrap();
         let tap = |x, y| Event::Touch(Gesture::Tap(x, y));
+        assert_eq!(p.input(tap(51, 420), &session, &state), None);
+        assert_eq!(p.input(tap(118, 420), &session, &state), Some(false));
+        assert!(p.selected == Some(Key::Day(1)));
+        p.draw(&mut frame).unwrap();
+        assert_eq!(
+            p.input(Event::Button(Button::HoldMiddle), &session, &state),
+            Some(false)
+        );
+        assert!(p.selected.is_none());
         assert_eq!(p.input(tap(240, 112), &session, &state), Some(false));
         assert_eq!(p.tab, Tab::Month);
         p.draw(&mut frame).unwrap();
         p.input(tap(392, 112), &session, &state);
         assert_eq!(p.tab, Tab::Books);
-        assert_eq!(p.books.as_ref().unwrap().rows.len(), 3);
+        assert_eq!(
+            p.books
+                .as_ref()
+                .unwrap()
+                .window
+                .as_ref()
+                .unwrap()
+                .rows
+                .len(),
+            3
+        );
         p.input(tap(423, 649), &session, &state);
-        assert_eq!(p.books.as_ref().unwrap().rows.len(), 2);
+        assert_eq!(
+            p.books
+                .as_ref()
+                .unwrap()
+                .window
+                .as_ref()
+                .unwrap()
+                .rows
+                .len(),
+            2
+        );
         assert!(p.hit(42, 567).is_none());
         p.input(tap(229, 461), &session, &state);
         assert!(p.selected == Some(Key::Book(1)));
@@ -357,9 +370,10 @@ mod tests {
             p.books
                 .as_ref()
                 .unwrap()
-                .shelf
+                .window
                 .as_ref()
                 .unwrap()
+                .shelf
                 .page_number(),
             2
         );

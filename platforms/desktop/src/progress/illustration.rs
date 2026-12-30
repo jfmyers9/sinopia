@@ -1,7 +1,7 @@
 //! A single decoded illustration, independent of the active reading position.
 //! Magnification changes only the visible source rectangle. Drawing samples
 //! the original bytes directly even at 16× and never builds a magnified copy.
-use crate::library::artwork::Raster;
+use crate::library::artwork::{Raster, illustration};
 use sinopia_core::{
     Frame, Input,
     controls::{Change, Command},
@@ -68,7 +68,7 @@ struct Layout {
 
 impl Illustration {
     pub fn new(bytes: &[u8], label: &str, scale_percent: u16) -> Result<Self, &'static str> {
-        let image = Raster::illustration(bytes).ok_or("Cannot open this illustration")?;
+        let image = illustration(bytes).ok_or("Cannot open this illustration")?;
         let mut caption = String::new();
         caption
             .try_reserve_exact(512)
@@ -96,16 +96,21 @@ impl Illustration {
             .min(w / 20)
             .min(h / 15);
         let (width, height) = (w - 2 * unit, h - 8 * unit);
-        let fit =
-            (width as f64 / self.image.width as f64).min(height as f64 / self.image.height as f64);
+        let fit = (width as f64 / self.image.width() as f64)
+            .min(height as f64 / self.image.height() as f64);
         let ratio = fit * self.zoom as f64;
         Layout {
             unit,
-            x: Axis::new(unit, width, ratio * self.image.width as f64, self.center.0),
+            x: Axis::new(
+                unit,
+                width,
+                ratio * self.image.width() as f64,
+                self.center.0,
+            ),
             y: Axis::new(
                 4 * unit,
                 height,
-                ratio * self.image.height as f64,
+                ratio * self.image.height() as f64,
                 self.center.1,
             ),
         }

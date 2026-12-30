@@ -688,7 +688,7 @@ fn advanced_defaults_override_restart_and_reset_preserve_the_anchor() {
         .save(id, anchor)
         .unwrap();
     let mut panel = Advanced::open(&types, &book);
-    panel.draw(&mut frame);
+    panel.draw(&mut frame, &book);
     for _ in 0..9 {
         panel.command(Down, &mut book, &frame);
         panel.command(Right, &mut book, &frame);
@@ -818,7 +818,31 @@ fn advanced_cli_zero_cancel_invalid_layout_and_failed_write_are_isolated() {
 #[test]
 fn pointer_targets_match_visible_advanced_rows_at_both_scales() {
     use sinopia_core::touch::Gesture;
-    for (w, h, scale) in [(800, 480, 100), (1280, 1720, 200)] {
+    // Physical centers of Weight + and Apply. The first two keep the
+    // compact dialog. The default portrait window puts the inspector below.
+    for (w, h, scale, weight, apply) in [
+        (
+            800,
+            480,
+            100,
+            Gesture::Tap(540, 282),
+            Gesture::Tap(400, 394),
+        ),
+        (
+            960,
+            1600,
+            200,
+            Gesture::Tap(800, 896),
+            Gesture::Tap(480, 1152),
+        ),
+        (
+            1280,
+            1720,
+            200,
+            Gesture::Tap(952, 1238),
+            Gesture::Tap(850, 1568),
+        ),
+    ] {
         let mut frame = Frame::with_format(w, h, PixelFormat::Mono1, usize::MAX).unwrap();
         let fixture = Fixture::new();
         let types = fixture.load(&frame, Overrides::default());
@@ -828,25 +852,13 @@ fn pointer_targets_match_visible_advanced_rows_at_both_scales() {
             scale,
         );
         let mut panel = Advanced::open(&types, &book);
-        panel.draw(&mut frame);
-        let row = (scale * 32 / 100).min(w / 14).min(h / 17);
-        let y = h / 2 - 6 * row + row / 2;
+        panel.draw(&mut frame, &book);
         assert_eq!(
             panel.touch(Gesture::Tap(0, 0), &mut book, &frame),
             Change::None
         );
-        assert_eq!(
-            panel.touch(
-                Gesture::Tap(w / 2 + 5 * row, y + 7 * row),
-                &mut book,
-                &frame
-            ),
-            Change::Redraw
-        );
-        assert_eq!(
-            panel.touch(Gesture::Tap(w / 2, y + 11 * row), &mut book, &frame),
-            Change::Reflow
-        );
+        assert_eq!(panel.touch(weight, &mut book, &frame), Change::Redraw);
+        assert_eq!(panel.touch(apply, &mut book, &frame), Change::Reflow);
         assert!(book.reader().layout_options().bold);
     }
 }

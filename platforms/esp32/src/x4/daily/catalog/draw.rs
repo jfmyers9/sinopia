@@ -60,7 +60,7 @@ impl Browser {
     pub(super) fn draw_list(&self, page: &mut Screen<'_>, current: Target) -> Result<()> {
         let font = Labels::new(sinopia_fonts::SANS)?;
         let book = Labels::new(UI_FONT)?;
-        let back = if self.history.len() > 1 {
+        let back = if self.history.has_parent() {
             "Back"
         } else {
             "Home"
@@ -70,6 +70,15 @@ impl Browser {
         if self.entries.is_empty() {
             return page.center(320, 29, "Empty catalog");
         }
+        let count = self.entries.len();
+        font.line(
+            page.frame,
+            22.,
+            &format!("{count} {}", if count == 1 { "item" } else { "items" }),
+            340..458,
+            43,
+            true,
+        );
         for (i, entry) in self.entries.iter().skip(self.top).take(ROWS).enumerate() {
             let target = Target::Row(i);
             let Rect(x, y, width, height) = self.area(target);
@@ -135,19 +144,19 @@ impl Browser {
             }
         }
         page.rule(FOOTER);
-        let pages = self.entries.len().div_ceil(ROWS);
+        let pages = self.page().pages;
         if pages > 1 {
-            if self.top > 0 {
+            if self.page().previous().is_some() {
                 self.area(PREV).button(page, &font, "Prev", current == PREV);
             }
-            if self.top + ROWS < self.entries.len() {
+            if self.page().next().is_some() {
                 self.area(NEXT_PAGE)
                     .button(page, &font, "Next", current == NEXT_PAGE);
             }
             font.line(
                 page.frame,
                 25.,
-                &format!("{} / {pages}", self.top / ROWS + 1),
+                &format!("{} / {pages}", self.page().number),
                 160..320,
                 745,
                 true,

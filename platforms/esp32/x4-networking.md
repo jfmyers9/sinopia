@@ -91,10 +91,12 @@ up to 64 KiB and 128 entries, with 24 KiB for returned text and paths.
 The list shows the first plain author name when supplied. Titles are
 limited to 256 UTF-8 bytes. Names over 128 bytes are omitted, as are all
 names if needed to stay within the 24 KiB budget. Jackets use the title,
-so browsing doesn't request artwork. **Prev** and **Next** page through the
-loaded entries without contacting the server. A **Next page** folder
+so browsing doesn't request artwork. Swipe left or right, or choose
+**Next** or **Prev** with the buttons, to page through loaded entries
+without contacting the server. A **Next page** folder
 requests a new feed. Back retains up to twelve paths and fetches the
-previous feed again.
+previous feed again. Focus returns to the row that opened the section,
+clamped to the available rows if the feed has changed.
 EPUBs up to 32 MiB stream to a temporary file in `/Sinopia/Books`.
 From round 35, the reader groups network fragments of up to 512 bytes
 into 4 KiB writes. It checks cancellation between fragments, around
@@ -139,7 +141,7 @@ authorization. Older saved private accounts initially enable the shared switch u
 
 ## Choose which passage to keep
 
-Compare the **Reader** and **Server** percentages. If rounding gives the
+Compare the **Reader** and **Server** percentages and the bars below them. If rounding gives the
 same number, check the chapter labels. Only an exact passage match allows
 a transfer. Percentages are estimates.
 

@@ -577,8 +577,17 @@ impl<'a> Reader<'a> {
     fn redraw(&mut self, panel: &mut impl Display<Error = io::Error>) -> Result<bool> {
         let overlay = self.overlay.as_mut().ok_or("missing overlay")?;
         match &mut overlay.view {
-            View::Appearance(editor, _) => {
-                editor.draw(&mut overlay.frame, appearance::catalog(self.root))?
+            View::Appearance(editor, book) => {
+                let passage = if *book {
+                    self.app.session().reader().page_text()
+                } else {
+                    ""
+                };
+                editor.draw_with_passage(
+                    &mut overlay.frame,
+                    appearance::catalog(self.root),
+                    passage,
+                )?
             }
             View::Selection(s) => s.draw(&mut overlay.frame, &self.app)?,
             View::Marks(marks) => marks.draw(&mut overlay.frame, self.app.session().reader())?,

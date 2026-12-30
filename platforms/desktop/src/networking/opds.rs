@@ -38,15 +38,7 @@ pub struct BasicAuth(HeaderValue);
 
 impl BasicAuth {
     pub fn new(username: &str, password: &str) -> Result<Self, Error> {
-        if username.is_empty()
-            || password.is_empty()
-            || username.contains(':')
-            || username.len().saturating_add(password.len()) > 2048
-            || username
-                .chars()
-                .chain(password.chars())
-                .any(char::is_control)
-        {
+        if !sinopia_reader::opds::valid_basic_credentials(username, password) {
             return Err(Error::InvalidCredentials);
         }
         let encoded = STANDARD.encode(format!("{username}:{password}"));

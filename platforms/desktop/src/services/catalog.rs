@@ -17,7 +17,8 @@ pub struct CatalogSession {
     catalog: Catalog,
     start: Url,
     page: Page,
-    history: Vec<Page>,
+    history: Vec<(Page, usize)>,
+    pub focus: usize,
 }
 
 /// Interactive row in the OPDS catalog browser.
@@ -104,6 +105,7 @@ impl CatalogSession {
             start,
             page,
             history: Vec::new(),
+            focus: 0,
         })
     }
 
@@ -155,7 +157,8 @@ impl CatalogSession {
         if self.history.len() == MAX_HISTORY {
             self.history.remove(0);
         }
-        self.history.push(previous);
+        self.history.push((previous, self.focus));
+        self.focus = 0;
     }
 
     pub fn fetch_page(
@@ -169,6 +172,8 @@ impl CatalogSession {
         let previous = std::mem::replace(&mut self.page, next);
         if record_history {
             self.push_history(previous);
+        } else {
+            self.focus = 0;
         }
         Ok(())
     }
@@ -185,7 +190,8 @@ impl CatalogSession {
     }
 
     pub fn go_back(&mut self) -> bool {
-        if let Some(previous) = self.history.pop() {
+        if let Some((previous, focus)) = self.history.pop() {
+            self.focus = focus;
             self.page = previous;
             true
         } else {
@@ -201,6 +207,7 @@ impl CatalogSession {
             .map_err(redacted_error)?;
         self.page = home;
         self.history.clear();
+        self.focus = 0;
         Ok(())
     }
 

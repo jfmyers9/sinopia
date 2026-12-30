@@ -24,9 +24,9 @@ typography, **M** for tools, **Esc** for the library and **Q** to quit.
 On X4 Pro, press **S** to sleep and **W** to wake.
 [Compare the simulator and firmware](docs/simulator.md#try-sleep-and-wake)
 without connecting a device. Other profiles are `waveshare`, `pw5` and `pw6`.
-An [experimental Kindle launcher](platforms/kindle/device/README.md) is
-available for compatible user-enabled Paperwhites. Physical testing is
-still pending. For the X4 Pro,
+For an 11th-generation Paperwhite with KMC and KOReader, build the
+[Sinopia no-framework package](platforms/kindle/device/README.md).
+The launch and recovery tests use simulated hardware. For the X4 Pro,
 see the [offline reader](platforms/esp32/README.md#reading-on-the-x4-pro-with-x4-daily),
 [USB font installation](docs/usb.md) and
 [experimental native Tailscale check](platforms/esp32/x4-networking.md).
@@ -72,6 +72,17 @@ Use Up and Down to move and tap Middle or press Select to choose.
   to check another five files. Hold Middle or press Back to cancel
   and keep the original selection.
 
+On Desktop, use the arrow keys or click a book’s **ⓘ** in a wide library
+window to inspect its cover, progress and saved passage. Open the book or
+change its marks from the side panel. Narrow windows put these actions
+under **…**. Clicking the cover opens the book at either size.
+
+Desktop, [Kindle](platforms/kindle/device/PW5.md#read-and-exit) and
+[X4 Daily](platforms/esp32/README.md#reading-on-the-x4-pro-with-x4-daily)
+all offer **Continue reading**, **Favourites** and **Finished**.
+Marking a book finished removes it from Continue reading and keeps
+your saved position. Copies with the same book ID share these marks.
+
 On Desktop, press **/** in a folder. On Web, open **Library** and
 use the search field. Enter words from a title, author or filename
 in any order. Every word must match. Marks stay local to each host.
@@ -91,6 +102,8 @@ checked copy offline. Use a separate sync service for reading positions.
 | Platform | Current book and session | All books |
 | --- | --- | --- |
 | Desktop | Press **S** while reading. Press **Down** for this session and **Up** for book totals. | Press **S** in a folder outside the search field. Press **Esc** to cancel a scan or return to the list. |
+| Kindle Paperwhite | Open **Activity → Books** and tap a title to see its sessions and average. | Tap **Week**, **Month** or **All time**. Swipe between periods or tap a day. |
+| X4 Pro Daily | Choose **Stats → Books** and select a title with touch or the page keys and Middle. | Tap the reading totals on Home, then choose **Week**, **Month** or **Books**. |
 | Web | Choose **Statistics** and switch between book and session. | Choose **All books** in the same panel. The browser keeps up to 64 sessions per book. |
 | Kindle simulator | Press **Up** while reading and select **Statistics**. Down shows the session and Up returns to book totals. | Open **Menu** on the shelf, then choose **All books**. Select **Continue** for each additional batch. |
 | ESP32-S3 reader | Hold **Up + Down** while reading, then tap Middle on **Statistics**. Use Down and Up as on Kindle. | Hold **Up + Down** in the library and choose **All books**. Tap Middle to continue or hold it to cancel. |
@@ -99,8 +112,15 @@ checked copy offline. Use a separate sync service for reading positions.
 longer on the shelf. It ignores library filters. Average session time is
 total active time divided by the number of recorded sessions. Hidden
 time is excluded and inactivity is capped at five minutes. Desktop and
-Web can show seven local dates. The filesystem devices keep undated
-totals. On Desktop, [reader exchange](#reader-exchange) adds imported
+Web can show seven local dates. In a wide desktop window, click
+**Statistics** in the library. Select a bar with the mouse or Left and Right.
+While reading, use the **Book** and **Session** buttons beside the same chart.
+
+Paperwhite and X4 Daily use the current UTC week starting Monday or a calendar
+month. They retain up to 64 days of dated activity separately from lifetime
+totals. Best streak counts consecutive reading days within the displayed
+period. The daily average excludes empty days. Desktop dates active time.
+Readers with a valid clock also count a day with a page turn. On Desktop, [reader exchange](#reader-exchange) adds imported
 activity to lifetime totals for each title and the whole library.
 [How the statistics work](crates/sinopia-statistics/HANDOFF.md)
 
@@ -542,8 +562,13 @@ Run `python3 examples/build-reference-epub.py` to rebuild the sample.
    to move by word. Use **⌘A**, **⌘X**, **⌘C** and **⌘V** to select all,
    cut, copy and paste. **⌘Z** undoes edits and **⇧⌘Z** redoes them
    while the draft is open.
-3. Press **M** for this book’s saved passages. Select a row and press
-   **N** to edit it or **Enter** to read it. Delete asks for confirmation.
+3. Press **M** for this book’s saved passages. **Tab** cycles through
+   **All**, **Bookmarks** and **Highlights**. In a wide window, click a
+   row to preview its excerpt, color, note and exchange status alongside
+   the list. **↑ / ↓** selects a row and **← / →** changes pages.
+   Press **N** to edit or **Enter** to go to the passage. **Delete** asks
+   for confirmation. **Export all** includes the whole book’s notebook
+   regardless of the current filter.
 4. Return to the library and press **N**. Use **/** or **⌘F** to search by
    title, quotation, personal note, color or location. Choose a match with
    **↑ / ↓**, use **← / →** to read long passages and press **Enter** to
@@ -638,7 +663,7 @@ original progress folder path.
 | J while reading | Go to a book page, chapter page or percentage. In an EPUB, `5:3` means chapter 5, page 3. Enter confirms and Esc cancels. |
 | / while reading | Find text across chapters. ↑ / ↓ selects a result, Page Up / Down skips a screen, Enter opens it, Esc cancels. G goes to the next match. |
 | N | On the shelf open the notebook. In the reader or Saved Passages add or edit a note. |
-| B / M | Toggle a bookmark / open saved passages. Open a row with Enter or a click. Press Delete or Backspace then Enter to remove it. |
+| B / M | Toggle a bookmark / open saved passages. Tab changes the filter. Enter opens the selected passage. A click opens it directly in compact windows. Press Delete or Backspace then Enter to remove it. |
 | Drag across words / V | Select text on the page. V starts at the first word. Move with arrows, extend with Shift + ← / → and clear with Esc. |
 | Cmd/Ctrl+C / H | Copy the selection / save a highlight. On macOS the footer also offers both actions. |
 | [ / ] | Go back / forward after following a link or jumping to a page, percentage, heading, match or saved passage. |
@@ -689,6 +714,13 @@ definition cannot replace a newer selection.
 The progress folder holds private records in `notebook-v1` and the
 device-compatible exchange list in `annotations`. Highlights follow the
 passage through font changes and reopening.
+
+Press **A** for basic typography or **L** for advanced layout. The desktop
+window previews the current passage beside the controls in a wide window and
+above them at the initial portrait size. Small windows keep the compact menu.
+Use the mouse or arrow keys to adjust the draft. The preview uses a short
+plain-text excerpt, so illustrations and publisher styling can differ on the
+actual page.
 
 In **Advanced Typography**, choose **Defaults** or **This book** on the
 first row. Adjust each margin, paragraph gap, indent, weight, alignment

@@ -11,6 +11,7 @@ use super::{
 };
 use sinopia_core::{BookId, Frame, Input};
 use sinopia_storage::library::{Availability, Book, Folder, PagedSelection, search};
+use sinopia_storage::library::{marks::Marks as BookMarks, views::Filter};
 use std::{
     collections::HashSet,
     num::NonZeroUsize,
@@ -303,12 +304,18 @@ impl Catalog {
             })
     }
 
-    pub fn can_continue(&self, book: &Book<PathBuf>) -> bool {
+    pub fn book_marks(&self, book: &Book<PathBuf>) -> BookMarks {
+        BookMarks {
+            favourite: self.is_favourite(book),
+            finished: self.is_finished(book),
+        }
+    }
+
+    pub fn resumable(&self, book: &Book<PathBuf>) -> bool {
         matches!(
             book.availability,
             Availability::Available | Availability::Unchecked
         ) && self.continue_rank(book).is_some()
-            && !self.is_finished(book)
     }
 
     pub fn toggle_continue(&mut self) {
@@ -442,12 +449,19 @@ impl Catalog {
     }
 
     fn in_filters(&self, book: &Book<PathBuf>) -> bool {
-        (!self.favourites_only || self.is_favourite(book))
-            && (!self.finished_only || self.is_finished(book))
-            && (!self.continue_only || self.can_continue(book))
-            && self
-                .active_collection
-                .is_none_or(|i| self.in_collection(i, book))
+        if self
+            .active_collection
+            .is_some_and(|i| !self.in_collection(i, book))
+        {
+            return false;
+        }
+        if !(self.favourites_only || self.finished_only || self.continue_only) {
+            return true;
+        }
+        let marks = self.book_marks(book);
+        (!self.favourites_only || Filter::Favourites.matches(marks, false))
+            && (!self.finished_only || Filter::Finished.matches(marks, false))
+            && (!self.continue_only || Filter::Continue.matches(marks, self.resumable(book)))
     }
 
     fn matches(&self, book: &Book<PathBuf>) -> bool {

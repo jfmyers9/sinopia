@@ -11,6 +11,7 @@ use std::{
 };
 
 mod recent;
+pub mod views;
 use recent::Recent;
 
 /// Non-recursive, native directory order. Use the same filter at boot and in
@@ -179,9 +180,6 @@ impl<const N: usize> EpubShelf<N> {
         current: Option<&Path>,
         page_size: usize,
     ) -> io::Result<Self> {
-        if paths.iter().any(|path| path.file_name().is_none()) {
-            return Err(io::ErrorKind::InvalidInput.into());
-        }
         Self::window(Source::Paths(Arc::new(paths)), current, None, page_size)
     }
 
@@ -208,20 +206,41 @@ impl<const N: usize> EpubShelf<N> {
     }
 
     fn cursor(&self) -> io::Result<Peekable<ShelfFiles>> {
-        let files = match &self.source {
-            Source::Directories(dirs) | Source::FileRows(dirs, _) => Some(EpubFiles::open(
-                dirs.first().ok_or(io::ErrorKind::InvalidInput)?,
-            )?),
-            Source::Paths(_) => None,
-        };
-        Ok(ShelfFiles {
-            source: self.source.clone(),
-            next_directory: 1,
-            files,
-            recent: self.recent.clone(),
-            index: 0,
+        self.source.cursor(self.recent.clone())
+    }
+
+    /// Repeated title/author pairs are indistinguishable in a list. Prefer a
+    /// filename, or the containing folder when the names also match. Avoid
+    /// displaying the generated identity used by catalog downloads.
+    pub fn copy_label(&self, index: usize) -> Option<&str> {
+        let book = self.books().get(index)?;
+        let path = &book.locations[0];
+        let mut duplicate = false;
+        let mut same_name = false;
+        for (i, other) in self.books().iter().enumerate() {
+            if i != index && other.title == book.title && other.author == book.author {
+                duplicate = true;
+                same_name |= other.locations[0].file_name() == path.file_name();
+            }
         }
-        .peekable())
+        if !duplicate {
+            return None;
+        }
+        let stem = path.file_stem()?.to_str()?;
+        if !same_name && BookId::from_key(stem).is_none() {
+            return Some(stem);
+        }
+        path.parent()?.file_name()?.to_str()
+    }
+
+    /// Turn one complete window, retaining the old focus if discovery fails.
+    pub fn turn_page(&mut self, direction: Input) -> io::Result<bool> {
+        let target = match direction {
+            Input::Previous if self.page > 0 => self.page - 1,
+            Input::Next if self.more => self.page + 1,
+            _ => return Ok(false),
+        };
+        self.seek(target, direction == Input::Next)
     }
 
     fn start(
@@ -240,7 +259,9 @@ impl<const N: usize> EpubShelf<N> {
         recent: Option<Arc<Recent>>,
         page_size: usize,
     ) -> io::Result<Self> {
-        if !(1..=N).contains(&page_size) {
+        if matches!(&source,Source::Paths(paths) if paths.iter().any(|p|p.file_name().is_none()))
+            || !(1..=N).contains(&page_size)
+        {
             return Err(io::ErrorKind::InvalidInput.into());
         }
         let mut shelf = Self {
@@ -352,7 +373,15 @@ impl<const N: usize> EpubShelf<N> {
                 self.page_size,
             );
         }
-        let mut next = Self {
+        let mut next = self.candidate();
+        if !next.step(Input::Next)? {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        Ok(next)
+    }
+
+    fn candidate(&mut self) -> Self {
+        Self {
             source: self.source.clone(),
             cursor: self.cursor.take(),
             recent: self.recent.clone(),
@@ -361,11 +390,7 @@ impl<const N: usize> EpubShelf<N> {
             page: self.page,
             page_size: self.page_size,
             focus: 0,
-        };
-        if !next.step(Input::Next)? {
-            return Err(io::ErrorKind::UnexpectedEof.into());
         }
-        Ok(next)
     }
 
     /// Forward traversal keeps a directory cursor. Backward traversal skips
@@ -385,8 +410,34 @@ impl<const N: usize> EpubShelf<N> {
             Input::Next if !self.more => return Ok(false),
             Input::Next => self.page + 1,
         };
+        self.seek(page, input == Input::Next)
+    }
+
+    /// Revisit a known one-based page without parsing the intervening EPUBs.
+    /// Replays the directory prefix once, just as a single backward step does.
+    pub fn revisit(&mut self, number: usize, row: usize) -> io::Result<bool> {
+        let Some(page) = number.checked_sub(1) else {
+            return Ok(false);
+        };
+        if row >= self.page_size || page.checked_mul(self.page_size).is_none() {
+            return Ok(false);
+        }
+        if self.page == page {
+            return Ok(self.focus_row(row));
+        }
+        // Directory sources can collapse duplicate files into one title.
+        // Commit only once the requested row exists in the loaded window.
+        let mut next = self.candidate();
+        if !next.seek(page, false)? || !next.focus_row(row) {
+            return Ok(false);
+        }
+        *self = next;
+        Ok(true)
+    }
+
+    fn seek(&mut self, page: usize, forward: bool) -> io::Result<bool> {
         let mut files = match self.cursor.take() {
-            Some(files) if input == Input::Next => files,
+            Some(files) if forward => files,
             old => {
                 drop(old);
                 let mut files = self.cursor()?;
@@ -401,17 +452,13 @@ impl<const N: usize> EpubShelf<N> {
             .take(self.page_size)
             .collect::<io::Result<Vec<_>>>()?;
         if paths.is_empty() {
-            if input == Input::Next {
+            if forward {
                 self.cursor = Some(files);
             }
             return Ok(false);
         }
         self.load(page, paths, files);
-        self.focus = if input == Input::Next {
-            0
-        } else {
-            self.library.len() - 1
-        };
+        self.focus = if forward { 0 } else { self.library.len() - 1 };
         Ok(true)
     }
 
@@ -445,5 +492,24 @@ impl<const N: usize> EpubShelf<N> {
         self.page = page;
         self.more = files.peek().is_some();
         self.cursor = Some(files);
+    }
+}
+
+impl Source {
+    fn cursor(&self, recent: Option<Arc<Recent>>) -> io::Result<Peekable<ShelfFiles>> {
+        let files = match self {
+            Source::Directories(dirs) | Source::FileRows(dirs, _) => Some(EpubFiles::open(
+                dirs.first().ok_or(io::ErrorKind::InvalidInput)?,
+            )?),
+            Source::Paths(_) => None,
+        };
+        Ok(ShelfFiles {
+            source: self.clone(),
+            next_directory: 1,
+            files,
+            recent,
+            index: 0,
+        }
+        .peekable())
     }
 }

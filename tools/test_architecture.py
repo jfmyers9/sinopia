@@ -22,6 +22,20 @@ class ArchitectureTests(unittest.TestCase):
         for kind in (None, "build"):
             self.assertTrue(self.check("sinopia", "sinopia-kindle", kind))
 
+    def test_kindle_bookorbit_dependencies_are_opt_in(self):
+        for name in ("sinopia-kosync", "ureq", "base64"):
+            self.assertFalse(self.check("sinopia-kindle", name, optional=True, uses_default_features=False))
+            self.assertTrue(self.check("sinopia-kindle", name, optional=False, uses_default_features=False))
+        self.assertTrue(self.check("sinopia-kindle", "ureq", optional=True, uses_default_features=True))
+
+    def test_kindle_input_is_arm_linux_example_only(self):
+        arm = 'cfg(all(target_os = "linux", target_arch = "arm"))'
+        for kind, target, defaults in [("dev", arm, False), ("dev", None, False),
+                                       ("dev", arm, True), (None, arm, False), ("build", arm, False)]:
+            errors = self.check("sinopia-kindle", "evdev", kind, target=target,
+                                uses_default_features=defaults)
+            self.assertEqual(bool(errors), kind != "dev" or target != arm or defaults)
+
     def test_x4_heap_probe_is_host_test_only(self):
         host = 'cfg(not(target_os = "espidf"))'
         self.assertFalse(self.check("sinopia-esp32", "allocation-counter", "dev", target=host))
@@ -56,6 +70,12 @@ class ArchitectureTests(unittest.TestCase):
             result = self.check("sinopia", "resvg", optional=optional, uses_default_features=defaults)
             self.assertEqual(bool(result), defaults or not optional)
         self.assertTrue(self.check("sinopia-core", "resvg", optional=True))
+
+    def test_shared_cover_codecs(self):
+        for codec in ("png", "zune-jpeg"):
+            self.assertFalse(self.check("sinopia-device", codec, optional=True, uses_default_features=False))
+            self.assertTrue(self.check("sinopia-device", codec, optional=False, uses_default_features=False))
+            self.assertTrue(self.check("sinopia-device", codec, optional=True, uses_default_features=True))
 
     def test_device_service_features_stay_opt_in(self):
         self.assertFalse(self.check("sinopia-esp32", "zune-jpeg", optional=True, uses_default_features=False))

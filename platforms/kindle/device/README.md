@@ -5,7 +5,57 @@ typography, statistics and tools as the [host simulator](../README.md).
 The build and launch tests run on a computer. No physical Kindle, firmware
 version or launcher combination has been qualified yet.
 
-## Check compatibility first
+## Paperwhite 5 with KMC and KOReader
+
+For an 11th-generation Paperwhite already running KOReader in no-framework
+mode, build the Sinopia scriptlets from the repository root with Clang
+available. The connected build uses rustls and cross-compiles ring with
+the Rust toolchain's LLVM archiver.
+
+```sh
+rustup target add armv7-unknown-linux-musleabihf
+rustup component add llvm-tools
+python3 -B platforms/kindle/device/build_pw5.py
+```
+
+The result is `target/Sinopia-PW5.zip`. An optional output argument selects
+a different, unused path. Follow the [copy, check and recovery steps](PW5.md).
+No KUAL entry or KPM registration is required. **Sinopia Check** runs the ARM
+reader's display and touch probes with the Kindle UI up. **Sinopia (no
+framework)** repeats those checks, uses the same Upstart job as
+[KOReader's launcher](https://github.com/koreader/koreader/blob/master/platform/kindle/koreader.sh)
+and requests UI recovery on exit, including failed starts and handled signals.
+The launcher leaves passcodes, system files and network configuration alone.
+
+[KOReader builds FBInk without image support](https://github.com/koreader/koreader-base/blob/master/thirdparty/fbink/CMakeLists.txt).
+The PW5 path requires its [geometry report](https://github.com/NiLuJe/FBInk/blob/master/fbink.c)
+to identify a PaperWhite 5, portrait 1236 × 1648, non-inverted 8 bpp and
+1236–1280 bytes per row. It writes only the visible bytes of the first
+framebuffer, leaving [row padding and the second buffer](https://github.com/adiglase/alpine-kindle/blob/main/docs/COMPATIBILITY.md)
+alone. It requests a full refresh with `fbink -q -f -w -s`. The reader
+acknowledges only a successful helper exit. On redraw it resets the
+powerd screen timeout at most once per minute. It does not disable sleep.
+
+Each probe checks event nodes 0–31 once, retaining one candidate while
+examining the next. Both probes are synchronous. Only one type B touchscreen
+with portrait pixel ranges is accepted. The reader acquires exclusive input
+after UI shutdown. Closing the device on exit releases it. The host test
+uses regular files, synthetic gestures, fake Upstart and a simulated
+1248-byte stride. It exercises both scriptlets, an interrupted stop, failed
+power and refresh helpers, launch, turn, standby, wake, exit and fresh-process
+resume. The framework-free host depends on `lipc-wait-event` and `lipc-set-prop`.
+It follows the [Kindle powerd interface used by KOReader](https://github.com/koreader/koreader/blob/master/frontend/device/kindle/powerd.lua)
+and [powerd event notifications](https://github.com/aleung27/kindle-eink-photo-frame).
+Only outOfScreenSaver resumes reading. A system background wake leaves the
+screen asleep. The 32-message queue includes touch, power and worker completion.
+Standby retains the live page and reuses the shelf thumbnail, with 509,232
+bytes for the half-resolution image and a 1,236-byte output row, excluding
+font rasterization, helper processes, runtime overhead and device buffers.
+
+## Alternative PW5 or PW6 foreground launcher
+
+The rest of this guide covers the separate KUAL package with an externally
+managed session, a full FBInk build and a configured input node.
 
 Proceed only in an existing user-enabled environment that already provides
 all of the following.
@@ -71,10 +121,14 @@ confirm that the reader has stopped before removing that lock.
 
 ## Read and return
 
-* Tap a shelf row to open a book. Hold a row for actions.
+* Tap a cover or shelf row to open a book. Hold it for actions. **Exit**
+  closes Sinopia. See the [touch guide](PW5.md#read-and-exit) for Home,
+  Settings, the reading toolbar and activity calendar.
+* Tap **Contents** to jump and **Highlight** to mark a range by tapping its
+  first and last words on this page. Choose **Save** or **Cancel**.
 * Tap the right or left third to turn. Tap the center for Aa and the top
   center for Tools. Swipe up on a page for saved passages. From there you
-  can toggle a bookmark or visit a bookmark or imported highlight.
+  can toggle a bookmark or visit a bookmark or highlight.
   Hold a saved passage and confirm **Remove highlight** or **Remove
   bookmark** to delete it on this reader. In the button simulator,
   highlight the row and press Right to open the same confirmation.

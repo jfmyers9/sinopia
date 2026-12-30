@@ -698,3 +698,71 @@ fn picker_pages_through_installed_fonts_and_back_discards_highlight() {
     }
     assert_eq!(editor.draft, sample(9));
 }
+
+#[test]
+fn preview_borrows_the_passage_and_page_keys_adjust_without_changing_focus() {
+    let mut frame = Frame::with_format(480, 800, PixelFormat::Mono1, 48000).unwrap();
+    let mut editor = Editor::new(sample(0), true);
+    let fonts = Fonts(FONT);
+    let passage = "An unfamiliar harbour. ".repeat(128);
+    editor.input(tap(240, 608), &fonts);
+    let before = editor.draft;
+    editor.input(tap(380, 38), &fonts);
+    let used = allocation_counter::measure(|| {
+        editor
+            .draw_with_passage(&mut frame, &fonts, &passage)
+            .unwrap()
+    });
+    // Existing frame, font, stack and borrowed page excluded.
+    assert!(used.bytes_max < 16 * 1024, "{used:?}");
+    assert_eq!(used.bytes_current, 0);
+    let checksum_before = checksum(&frame);
+    editor.draw(&mut frame, &fonts).unwrap();
+    assert_ne!(checksum_before, checksum(&frame));
+    assert_eq!(
+        editor.input(Event::Button(Button::Page(Input::Next)), &fonts),
+        Action::Redraw
+    );
+    assert_eq!(
+        editor.draft.settings.style.font_size,
+        before.settings.style.font_size + 1
+    );
+    editor.input(tap(55, 746), &fonts);
+    assert_eq!(editor.draft, before);
+    editor.input(Event::Button(Button::Middle), &fonts);
+    assert!(editor.advanced() && !editor.preview);
+    for _ in 0..=ADVANCED.len() {
+        editor.input(Event::Button(Button::Tools), &fonts);
+    }
+    assert!(editor.focus == ShowPreview);
+    editor.input(Event::Button(Button::Middle), &fonts);
+    assert!(editor.preview);
+    editor.input(Event::Button(Button::HoldMiddle), &fonts);
+    assert!(!editor.preview);
+    editor.input(Event::Button(Button::Tools), &fonts);
+    assert!(editor.focus == Type(Size));
+}
+
+#[test]
+fn preview_is_reachable_and_reversible_with_buttons_alone() {
+    let fonts = Fonts(FONT);
+    for book in [true, false] {
+        let original = sample(0);
+        let mut editor = Editor::new(original, book).with_usb(true);
+        // Five steps to book reset / USB, two to advanced settings, then
+        // pass each advanced field and the layout reset to reach Preview.
+        for _ in 0..(7 + ADVANCED.len() + 1) {
+            assert_eq!(
+                editor.input(Event::Button(Button::Tools), &fonts),
+                Action::Redraw
+            );
+        }
+        let mut press = |key| editor.input(Event::Button(key), &fonts);
+        assert_eq!(press(Button::Middle), Action::Redraw);
+        assert_eq!(press(Button::Page(Input::Next)), Action::Redraw);
+        assert_eq!(press(Button::Page(Input::Previous)), Action::Redraw);
+        assert_eq!(press(Button::Middle), Action::Redraw); // leave preview
+        assert_eq!(press(Button::Tools), Action::Redraw); // wrap to Size
+        assert_eq!(press(Button::Middle), Action::Apply(original));
+    }
+}

@@ -13,7 +13,7 @@ use std::{
     fs::File,
     hash::{DefaultHasher, Hasher},
     path::PathBuf,
-    time::{SystemTime, UNIX_EPOCH},
+    time::SystemTime,
 };
 
 pub(super) struct Offer {
@@ -321,18 +321,13 @@ impl Offer {
 }
 
 fn set_now(now: SystemTime) -> Result<Confirmation, Outcome> {
-    now.duration_since(UNIX_EPOCH)
-        .ok()
-        .map(|duration| duration.as_secs())
-        .filter(|time| (1_704_067_200..4_102_444_800).contains(time))
-        .map(Confirmation::SetBookOrbitNow)
-        .ok_or(Outcome::Clock)
+    Confirmation::bookorbit_now(now).ok_or(Outcome::Clock)
 }
 
 #[cfg(test)]
 #[test]
 fn only_plausible_current_seconds_can_be_sent_as_set_now() {
-    use std::time::Duration;
+    use std::time::{Duration, UNIX_EPOCH};
     for seconds in [0, 1_704_067_199, 4_102_444_800] {
         assert!(matches!(
             set_now(UNIX_EPOCH + Duration::from_secs(seconds)),

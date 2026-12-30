@@ -32,15 +32,11 @@ impl Client {
         connector: impl Connector,
     ) -> Result<Self, Error> {
         check_url(endpoint)?;
-        let (machine, tailnet) = endpoint
-            .domain()
-            .and_then(|name| name.strip_suffix(".ts.net"))
-            .and_then(|prefix| prefix.split_once('.'))
-            .ok_or(Error::InvalidUrl)?;
         if endpoint.scheme() != "https"
             || endpoint.port() == Some(0)
-            || !dns_label(machine)
-            || !dns_label(tailnet)
+            || !endpoint
+                .domain()
+                .is_some_and(sinopia_reader::sync::tailnet_host)
         {
             return Err(Error::InvalidUrl);
         }
@@ -50,16 +46,6 @@ impl Client {
             pinned_origin: Some(endpoint.origin()),
         })
     }
-}
-
-fn dns_label(label: &str) -> bool {
-    (1..=63).contains(&label.len())
-        && !label.starts_with('-')
-        && !label.ends_with('-')
-        && !label.starts_with("xn--")
-        && label
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
 #[derive(Debug)]

@@ -2,119 +2,20 @@
 //! Only explicit collection requests inspect publication identities, with
 //! one cancellable batch per poll. No index is saved to the card.
 use super::{Browser, Button, Card, Current, Layout, Preference, Shelf, book_dirs};
-use alloc::{boxed::Box, vec::Vec};
-use sinopia_core::{BookId, EpubLimits, Frame, Input, Publication, TextError, controls::draw_list};
-use sinopia_storage::{
-    ReadSeekReader,
-    library::{EpubFiles, marks},
+use alloc::boxed::Box;
+use sinopia_core::{Frame, Input, TextError, controls::draw_list};
+pub(super) use sinopia_storage::library::views::Order;
+use sinopia_storage::library::{
+    marks,
+    views::{Collection, Filter, Limits, Scan},
 };
-use std::{fs::File, io, path::Path, sync::Arc};
+use std::{io, path::Path};
 
-const MAX_FILES: usize = 128;
-const PATH_BYTES: usize = 24 * 1024;
+const LIMITS: Limits = Limits {
+    files: 128,
+    path_bytes: 24 * 1024,
+};
 const SCAN_BATCH: usize = 5;
-
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-pub(super) enum Order {
-    #[default]
-    Card,
-    Ascending,
-    Descending,
-}
-
-#[derive(Clone, Copy, PartialEq)]
-enum Filter {
-    Favourites,
-    Finished,
-}
-
-impl Filter {
-    fn matches(self, flags: marks::Marks) -> bool {
-        match self {
-            Self::Favourites => flags.favourite,
-            Self::Finished => flags.finished,
-        }
-    }
-
-    fn title(self) -> &'static str {
-        match self {
-            Self::Favourites => "Favourites",
-            Self::Finished => "Finished",
-        }
-    }
-}
-
-type Paths = Vec<Arc<Path>>;
-struct Collection {
-    filter: Filter,
-    // Keep native order and every matching copy. Share the paths with
-    // the sorted shelf so switching order never needs a second ID scan.
-    members: Vec<(Arc<Path>, BookId)>,
-}
-
-struct Scan {
-    result: Collection,
-    files: alloc::vec::IntoIter<Arc<Path>>,
-}
-
-fn names(card: &Card<'_>) -> io::Result<Paths> {
-    let mut paths = Paths::new();
-    let mut left = PATH_BYTES;
-    paths
-        .try_reserve_exact(MAX_FILES)
-        .map_err(io::Error::other)?;
-    for dir in book_dirs(card)? {
-        for file in EpubFiles::open(&dir)? {
-            let file = file?;
-            left = left
-                .checked_sub(file.as_os_str().len())
-                .ok_or(io::ErrorKind::FileTooLarge)?;
-            if paths.len() == MAX_FILES {
-                return Err(io::ErrorKind::FileTooLarge.into());
-            }
-            paths.push(Arc::from(file));
-        }
-    }
-    Ok(paths)
-}
-
-impl Scan {
-    fn new(card: &Card<'_>, filter: Filter) -> io::Result<Self> {
-        let paths = names(card)?;
-        let mut members = Vec::new();
-        members
-            .try_reserve_exact(paths.len())
-            .map_err(io::Error::other)?;
-        Ok(Self {
-            result: Collection { filter, members },
-            files: paths.into_iter(),
-        })
-    }
-
-    fn advance(&mut self, card: &Card<'_>) -> io::Result<bool> {
-        let root = card.root.join("Sinopia");
-        for path in self.files.by_ref().take(SCAN_BATCH) {
-            // The card may have changed between polls.
-            #[cfg(not(target_os = "espidf"))]
-            if !path.symlink_metadata()?.is_file() {
-                return Err(io::ErrorKind::NotFound.into());
-            }
-            let file = File::open(&path)?;
-            let id =
-                match Publication::with_limits(ReadSeekReader::new(file), EpubLimits::embedded()) {
-                    Ok(book) => book.book_id(),
-                    Err(sinopia_core::EpubError::Storage(error)) => {
-                        return Err(io::Error::other(error));
-                    }
-                    Err(_) => continue,
-                };
-            if self.result.filter.matches(marks::load(&root, id)?) {
-                self.result.members.push((path, id));
-            }
-        }
-        Ok(self.files.len() == 0)
-    }
-}
 
 #[derive(Clone, Copy, Default)]
 pub(super) enum Menu {
@@ -128,10 +29,10 @@ pub(super) enum Menu {
 impl Menu {
     fn options(self) -> (&'static str, core::ops::Range<usize>) {
         match self {
-            Self::All => ("Library view", 0..9),
+            Self::All => ("Library view", 0..10),
             Self::Layout => ("Layout", 0..3),
             Self::Order => ("Sort by", 3..6),
-            Self::Filter => ("Collection", 6..9),
+            Self::Filter => ("Collection", 6..10),
         }
     }
 
@@ -142,16 +43,6 @@ impl Menu {
             (12..=231, 70..=125) => Some(Self::Filter),
             (248..=467, 70..=125) => Some(Self::Order),
             _ => None,
-        }
-    }
-}
-
-impl Order {
-    pub(super) fn title(self) -> &'static str {
-        match self {
-            Self::Card => "Card order",
-            Self::Ascending => "File A–Z",
-            Self::Descending => "File Z–A",
         }
     }
 }
@@ -179,15 +70,13 @@ impl Views {
     }
 
     pub(super) fn empty(&self) -> &'static str {
-        match self.collection.as_ref().map(|c| c.filter) {
-            None => "No EPUBs found",
-            Some(Filter::Favourites) => "No favourites",
-            Some(Filter::Finished) => "No finished books",
-        }
+        self.collection
+            .as_ref()
+            .map_or("No EPUBs found", |c| c.filter.empty())
     }
 
-    pub(super) fn collection(&self) -> Option<&'static str> {
-        self.collection.as_ref().map(|c| c.filter.title())
+    pub(super) fn collection(&self) -> Option<Filter> {
+        self.collection.as_ref().map(|c| c.filter)
     }
 
     pub(super) fn scanning(&self) -> bool {
@@ -203,11 +92,33 @@ impl Views {
     }
 
     pub(super) fn tap(&mut self, frame: &Frame, x: u16, y: u16) -> bool {
-        let Some(i) = sinopia_core::touch::list_row(frame, self.count(), x, y) else {
-            return false;
+        let i = if self.scanning() {
+            let Some(i) = sinopia_core::touch::list_row(frame, 1, x, y) else {
+                return false;
+            };
+            i
+        } else {
+            let (top, step) = self.geometry();
+            let Some(dy) = usize::from(y).checked_sub(top) else {
+                return false;
+            };
+            if !(30..450).contains(&x) || dy / step >= self.count() {
+                return false;
+            }
+            dy / step
         };
         self.focus = Some(i);
         true
+    }
+
+    // Keep the familiar first three targets for the quick pickers. The
+    // button-accessible combined menu needs eleven rows on a single screen.
+    fn geometry(&self) -> (usize, usize) {
+        if matches!(self.menu, Menu::All) {
+            (96, 61)
+        } else {
+            (304, 64)
+        }
     }
 
     pub(super) fn draw(&self, frame: &mut Frame, layout: Layout) -> Result<(), TextError> {
@@ -215,64 +126,63 @@ impl Views {
         frame.clear();
         let focus = self.focus.unwrap_or_default();
         if let Some(scan) = &self.scan {
-            let title = match scan.result.filter {
+            let title = match scan.filter() {
+                Filter::Continue => "Finding books in progress…",
                 Filter::Favourites => "Finding favourites…",
                 Filter::Finished => "Finding finished books…",
             };
             return draw_list(frame, FONT, title, &["Cancel"], focus);
         }
-        let filter = self.collection.as_ref().map(|c| c.filter);
-        let rows = [
-            if layout == Layout::List {
-                "• Cover list"
-            } else {
-                "Cover list"
-            },
-            if layout == Layout::Grid {
-                "• Cover grid"
-            } else {
-                "Cover grid"
-            },
-            if layout == Layout::Compact {
-                "• Compact list"
-            } else {
-                "Compact list"
-            },
-            if self.order == Order::Card {
-                "• Card order"
-            } else {
-                "Card order"
-            },
-            if self.order == Order::Ascending {
-                "• File A–Z"
-            } else {
-                "File A–Z"
-            },
-            if self.order == Order::Descending {
-                "• File Z–A"
-            } else {
-                "File Z–A"
-            },
-            if filter.is_none() {
-                "• All books"
-            } else {
-                "All books"
-            },
-            if filter == Some(Filter::Favourites) {
-                "• Favourites"
-            } else {
-                "Favourites"
-            },
-            if filter == Some(Filter::Finished) {
-                "• Finished"
-            } else {
-                "Finished"
-            },
-        ];
+        use sinopia_core::controls::bookshelf::Labels;
         let (title, range) = self.menu.options();
-        let mut shown = ["Back"; 10];
-        shown[..range.len()].copy_from_slice(&rows[range]);
-        draw_list(frame, FONT, title, &shown[..self.count()], focus)
+        let (first, step) = self.geometry();
+        let filter = self.collection.as_ref().map(|c| c.filter);
+        let heading = Labels::new(super::FONT)?;
+        let sans = Labels::new(FONT)?;
+        heading.line(frame, 44., title, 36..444, first - 48, false);
+        let mut paint = super::portrait::Paint {
+            frame,
+            title: heading,
+            label: sans,
+        };
+        for (i, item) in range.chain([10]).enumerate() {
+            let (name, chosen) = match item {
+                0..=2 => {
+                    let v = Layout::ALL[item];
+                    (v.label(), v == layout)
+                }
+                3..=5 => {
+                    let v = Order::ALL[item - 3];
+                    (v.label("Card order"), v == self.order)
+                }
+                6 => ("All books", filter.is_none()),
+                7..=9 => {
+                    let v = Filter::ALL[item - 7];
+                    (v.title(), Some(v) == filter)
+                }
+                _ => ("Back", false),
+            };
+            let y = first + i * step;
+            paint.bar(
+                30,
+                y,
+                420,
+                if matches!(item, 0 | 3 | 6 | 10) { 3 } else { 1 },
+            );
+            if i == focus {
+                paint.bar(30, y + 8, 6, step - 16);
+            }
+            paint
+                .label
+                .line(paint.frame, 29., name, 54..390, y + step / 2, false);
+            if item != 10 {
+                paint.outline(402, y + step / 2 - 12, 24, 24);
+                if chosen {
+                    paint.bar(407, y + step / 2 - 7, 14, 14)
+                }
+            }
+        }
+        Ok(())
     }
 }
 
@@ -288,33 +198,9 @@ fn ordered(
     collection: Option<&Collection>,
     focus: Option<&Path>,
 ) -> io::Result<Shelf> {
-    let mut paths = if let Some(collection) = collection {
-        let mut paths = Paths::new();
-        paths
-            .try_reserve_exact(collection.members.len())
-            .map_err(io::Error::other)?;
-        paths.extend(collection.members.iter().map(|(path, _)| path.clone()));
-        paths
-    } else if order == Order::Card {
+    let Some(paths) = order.paths(collection, || LIMITS.directories(book_dirs(card)?))? else {
         return card_order(card, focus, layout);
-    } else {
-        names(card)?
     };
-    if order != Order::Card {
-        paths.sort_unstable_by(|a, b| {
-            fn name(p: &Path) -> impl Iterator<Item = u8> + '_ {
-                p.file_name()
-                    .unwrap()
-                    .as_encoded_bytes()
-                    .iter()
-                    .map(u8::to_ascii_lowercase)
-            }
-            name(a).cmp(name(b)).then_with(|| a.cmp(b))
-        });
-        if order == Order::Descending {
-            paths.reverse();
-        }
-    }
     Shelf::open_paths_window(paths, focus, layout.size())
 }
 
@@ -336,7 +222,7 @@ impl Browser {
                 browser.views.order = order;
                 shelf
             }
-            Err(_) if order != Order::Card => {
+            Err(_) if order != Order::Native => {
                 browser.message = Some("Using card order");
                 card_order(card, focus, layout)?
             }
@@ -412,29 +298,30 @@ impl Browser {
             match index {
                 0..=2 => return self.change_layout(Layout::ALL[index], card, current, || Ok(())),
                 3..=5 => {
-                    order = [Order::Card, Order::Ascending, Order::Descending][index - 3];
+                    order = Order::ALL[index - 3];
                     keep = true;
                 }
                 6 => {}
-                7 | 8 => {
+                7..=9 => {
                     self.views.scan = Some(Box::new(Scan::new(
-                        card,
-                        if index == 7 {
-                            Filter::Favourites
-                        } else {
-                            Filter::Finished
-                        },
+                        LIMITS.directories(book_dirs(card)?)?,
+                        Filter::ALL[index - 7],
                     )?));
                 }
                 _ => return Ok(()),
             }
         }
         if let Some(scan) = &mut self.views.scan {
-            if !scan.advance(card)? {
+            if !scan.advance(
+                SCAN_BATCH,
+                &card.root.join("Sinopia"),
+                &card.progress,
+                current.path.map(|_| current.id),
+            )? {
                 self.views.focus = Some(0);
                 return Ok(());
             }
-            collection = self.views.scan.take().map(|s| s.result);
+            collection = self.views.scan.take().and_then(|s| s.finish());
         }
         let selected = self.shelf.as_ref().and_then(Shelf::selected);
         let focus = selected
@@ -503,18 +390,11 @@ impl Browser {
             return false;
         };
         if !marks::load(&card.root.join("Sinopia"), id)
-            .is_ok_and(|flags| !collection.filter.matches(flags))
+            .is_ok_and(|flags| collection.prune(id, flags))
         {
             return false;
         }
-        let neighbour = shelf
-            .books()
-            .iter()
-            .skip(shelf.focus() + 1)
-            .chain(shelf.books().iter().rev())
-            .find(|b| b.id != Some(id))
-            .map(|b| b.locations[0].as_path());
-        collection.members.retain(|(_, member)| *member != id);
+        let neighbour = shelf.neighbour(id);
         match ordered(
             card,
             self.views.order,

@@ -5,6 +5,7 @@ mod accessibility;
 mod find;
 mod list;
 mod note;
+mod passages;
 mod tint;
 
 use super::{EventSink, ReadingView, marks::Annotations};
@@ -15,6 +16,7 @@ use sinopia_core::{
     controls::{Change, Command, ReaderScreen},
     touch::{Direction, Gesture},
 };
+use sinopia_device::annotations::Filter;
 use sinopia_reader::history::History;
 use std::{cell::RefCell, fmt::Display, path::Path};
 use winit::keyboard::{Key, NamedKey};
@@ -50,7 +52,10 @@ pub(super) struct Tools {
     export_requested: bool,
     panel: Option<Panel>,
     find: Find,
+    // Ordinal within the current filter. Resolve to a store index only at an action.
     mark_index: usize,
+    filter: Filter,
+    layout: std::cell::Cell<Option<passages::Layout>>,
     hit: Option<(ReadingPosition, u64)>,
     history: History,
     pub(super) message: Option<&'static str>,
@@ -66,6 +71,8 @@ impl Tools {
             panel: None,
             find: Find::default(),
             mark_index: 0,
+            filter: Filter::All,
+            layout: Default::default(),
             hit: None,
             history: History::default(),
             message: None,
@@ -156,11 +163,29 @@ impl Tools {
         self.clear(screen);
     }
 
+    pub(super) fn next_filter(&self) -> Filter {
+        Filter::TABS[(self.filter as usize + 1) % Filter::TABS.len()]
+    }
+    fn selected_mark(&self) -> Option<usize> {
+        self.filter
+            .rows(self.marks.entries())
+            .nth(self.mark_index)
+            .map(|(i, _)| i)
+    }
+    fn rows(&self, frame: &Frame, scale: u16) -> usize {
+        if self.showing_marks()
+            && let Some(layout) = self.layout.get()
+        {
+            return layout.rows;
+        }
+        list::Layout::new(frame, scale).rows
+    }
+
     fn count(&self) -> usize {
         if self.editing() {
             self.find.hits().len()
         } else {
-            self.marks.entries().len()
+            self.filter.rows(self.marks.entries()).count()
         }
     }
     fn index(&self) -> usize {
@@ -278,6 +303,12 @@ impl<S: super::DesktopStore<Error: Display>, F: EventSink> ReadingView<'_, S, F>
         }
         if self.tools.open() {
             return match (self.tools.panel, action) {
+                (Some(Panel::Marks), Action::PassageFilter(filter)) => {
+                    self.tools.filter = filter;
+                    self.tools.mark_index = 0;
+                    self.tools.message = None;
+                    Change::Redraw
+                }
                 (Some(Panel::Marks), Action::Remove) if self.tools.count() > 0 => {
                     self.tools.panel = Some(Panel::Remove);
                     Change::Redraw
@@ -312,6 +343,8 @@ impl<S: super::DesktopStore<Error: Display>, F: EventSink> ReadingView<'_, S, F>
                     Panel::Find
                 } else {
                     self.tools.mark_index = 0;
+                    self.tools.filter = Filter::All;
+                    self.tools.layout.set(None);
                     Panel::Marks
                 });
                 return self.overlay_changed(Change::Opened);
@@ -386,7 +419,7 @@ impl<S: super::DesktopStore<Error: Display>, F: EventSink> ReadingView<'_, S, F>
                         .unwrap_or("Highlight saved"),
                 );
             }
-            Action::Remove | Action::EditNote(_) => return Change::None,
+            Action::Remove | Action::PassageFilter(_) | Action::EditNote(_) => return Change::None,
         }
         self.tools.refresh(&mut self.screen);
         Change::Redraw
@@ -464,13 +497,15 @@ impl<S: super::DesktopStore<Error: Display>, F: EventSink> ReadingView<'_, S, F>
         if self.tools.panel == Some(Panel::Remove) {
             match command {
                 Command::Select => {
-                    let index = self.tools.mark_index;
+                    let Some(index) = self.tools.selected_mark() else {
+                        return Change::None;
+                    };
                     if let Err(message) = self.tools.marks.remove(index) {
                         self.tools.panel = Some(Panel::Marks);
                         return self.feedback(message);
                     }
                     self.tools.refresh(&mut self.screen);
-                    self.tools.focus(index);
+                    self.tools.focus(self.tools.mark_index);
                 }
                 Command::Back => {}
                 _ => return Change::None,
@@ -486,7 +521,7 @@ impl<S: super::DesktopStore<Error: Display>, F: EventSink> ReadingView<'_, S, F>
             return Change::None;
         }
         let i = self.tools.index();
-        let rows = list::Layout::new(frame, self.screen.scale_percent()).rows;
+        let rows = self.tools.rows(frame, self.screen.scale_percent());
         if self.tools.editing() {
             let find = &mut self.tools.find;
             find.follow = false;
@@ -510,7 +545,10 @@ impl<S: super::DesktopStore<Error: Display>, F: EventSink> ReadingView<'_, S, F>
         }
         match command {
             Command::Select => {
-                let mark = &self.tools.marks.entries()[i].mark;
+                let Some(index) = self.tools.selected_mark() else {
+                    return Change::None;
+                };
+                let mark = &self.tools.marks.entries()[index].mark;
                 return self.go_to_passage(mark.start, mark.end);
             }
             Command::Up | Command::Turn(Input::Previous) => self.tools.focus((i + n - 1) % n),
@@ -525,6 +563,12 @@ impl<S: super::DesktopStore<Error: Display>, F: EventSink> ReadingView<'_, S, F>
     pub(super) fn tool_touch(&mut self, gesture: Gesture, frame: &Frame) -> Change {
         if self.tools.note_open() {
             return self.note_touch(gesture, frame);
+        }
+        if self.tools.passage_panel()
+            && let Some(layout) = self.tools.layout.get()
+            && let Gesture::Tap(x, y) = gesture
+        {
+            return self.passage_tap(layout, frame, x, y);
         }
         let geometry = list::Layout::new(frame, self.screen.scale_percent());
         let command = match gesture {

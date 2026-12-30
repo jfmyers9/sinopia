@@ -26,10 +26,11 @@ use core::cell::Cell;
 use library::Browser;
 pub use library::{Shelf, ShelfLabels};
 use sinopia_core::{
-    BookId, Display, EpubError, Frame, ProgressStore, Publication, ReadAt, ReadingPosition,
-    TextReader, TextStyle,
+    BookId, Display, EpubError, Frame, ProgressStore, Publication, ReadingPosition, TextReader,
+    TextStyle,
     controls::{Change, ReaderScreen, TypeLabels, TypeSettings},
 };
+use sinopia_device::validate::Probe;
 use sinopia_device::{
     Tools,
     typography::{self, Fonts},
@@ -547,33 +548,6 @@ impl<'a> Session<'a> {
             }
         }
         Ok(change)
-    }
-}
-
-// Account for seeks and tiny ZIP reads as well as payload bytes. Keep the
-// exhausted state sticky, since optional navigation may ignore a read error.
-struct Probe<'a> {
-    file: ReadSeekReader<&'a File>,
-    remaining: &'a Cell<Option<usize>>,
-}
-
-impl ReadAt for Probe<'_> {
-    type Error = io::Error;
-
-    fn size(&self) -> io::Result<u64> {
-        self.file.size()
-    }
-
-    fn read_exact_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<()> {
-        let left = self
-            .remaining
-            .get()
-            .and_then(|n| n.checked_sub(buf.len().max(512)));
-        self.remaining.set(left);
-        if left.is_none() {
-            return Err(io::ErrorKind::InvalidData.into());
-        }
-        self.file.read_exact_at(offset, buf)
     }
 }
 

@@ -66,35 +66,12 @@ impl Panel {
                 let Some(b) = cat.selected() else {
                     return Vec::new();
                 };
+                let flags = cat.book_marks(b);
                 let rows = vec![
-                    (
-                        if cat.is_recent(b) {
-                            "Continue reading"
-                        } else {
-                            "Open book"
-                        }
-                        .into(),
-                        Choice::Open,
-                    ),
+                    (flags.open_action(cat.resumable(b)).into(), Choice::Open),
                     ("Edit collections…".into(), Choice::Assign),
-                    (
-                        if cat.is_favourite(b) {
-                            "Remove favourite"
-                        } else {
-                            "Add favourite"
-                        }
-                        .into(),
-                        Choice::Favourite,
-                    ),
-                    (
-                        if cat.is_finished(b) {
-                            "Mark unfinished"
-                        } else {
-                            "Mark finished"
-                        }
-                        .into(),
-                        Choice::Finished,
-                    ),
+                    (flags.favourite_action().into(), Choice::Favourite),
+                    (flags.finished_action().into(), Choice::Finished),
                 ];
                 #[cfg(feature = "networking")]
                 let rows = if format_name(b) == "EPUB" {
@@ -294,47 +271,150 @@ impl Shelf {
                 c.label(Rect(left, top + 130, span, 20), &groups, 13, c.ink);
             }
         }
-        if let Some(location) = reading.and_then(|r| r.location.as_ref()) {
-            let mut y = top + height.max(155) + 15;
-            if y + 26 < bottom {
+        Self::excerpt(c, reading, x, width, top + height.max(155) + 15, bottom);
+    }
+
+    fn excerpt(
+        c: &mut Canvas<'_>,
+        reading: Option<&super::super::reading::Reading>,
+        x: i32,
+        width: i32,
+        mut y: i32,
+        bottom: i32,
+    ) {
+        if let Some(location) = reading.and_then(|r| r.location.as_ref())
+            && y + 49 <= bottom
+        {
+            c.text(
+                Rect(x, y, width, 20),
+                "Saved passage",
+                13,
+                Face::Strong,
+                c.muted,
+                false,
+            );
+            y += 27;
+            let mut excerpt = location.clone();
+            if excerpt.chars().count() >= 95
+                && let Some(last) = excerpt.rfind(' ')
+            {
+                excerpt.truncate(last);
+                excerpt.push('…');
+            }
+            let mut rest = excerpt.trim();
+            while !rest.is_empty() && y + 22 <= bottom {
+                // Leave the last line to Canvas so it can ellipsize the remainder.
+                let end = if y + 45 > bottom {
+                    rest.len()
+                } else {
+                    c.line_end(rest, width, 17, Face::Serif)
+                };
                 c.text(
-                    Rect(x, y, width, 20),
-                    "Saved passage",
-                    13,
-                    Face::Strong,
-                    c.muted,
+                    Rect(x, y, width, 22),
+                    rest[..end].trim_end(),
+                    17,
+                    Face::Serif,
+                    c.ink,
                     false,
                 );
-                y += 27;
-                let mut line = String::new();
-                let mut excerpt = location.clone();
-                if excerpt.chars().count() >= 95
-                    && let Some(last) = excerpt.rfind(' ')
-                {
-                    excerpt.truncate(last);
-                    excerpt.push('…');
-                }
-                for word in excerpt.split_whitespace() {
-                    if (line.chars().count() + word.chars().count() + 1) * 9 > width as usize
-                        && !line.is_empty()
-                    {
-                        if y + 22 > bottom {
-                            return;
-                        }
-                        c.text(Rect(x, y, width, 22), &line, 17, Face::Serif, c.ink, false);
-                        line.clear();
-                        y += 23;
-                    }
-                    if !line.is_empty() {
-                        line.push(' ');
-                    }
-                    line.push_str(word);
-                }
-                if !line.is_empty() && y + 22 <= bottom {
-                    c.text(Rect(x, y, width, 22), &line, 17, Face::Serif, c.ink, false);
-                }
+                rest = rest[end..].trim_start();
+                y += 23;
             }
         }
+    }
+
+    /// The inspector borrows exactly the same cached jacket and saved
+    /// passage as Details. Changing keyboard focus never opens another file.
+    pub(super) fn inspector(&self, cat: &Catalog, c: &mut Canvas<'_>, span: i32) {
+        let Some(book) = cat.selected() else { return };
+        let preview = self.cache.get(&book.locations[0]);
+        let flags = cat.book_marks(book);
+        let left = c.w - span;
+        let x = left + 16;
+        let width = span - 40;
+        let top = 144;
+        let bottom = c.h - 58;
+        c.rect(Rect(left - 9, top, 1, bottom - top), 0, c.line);
+        let height = (bottom - top - 320).clamp(120, 245);
+        let cover = Rect(
+            x + (width - height * 2 / 3) / 2,
+            top + 6,
+            height * 2 / 3,
+            height,
+        );
+        jacket(
+            c,
+            cover,
+            book,
+            preview.and_then(|p| p.cover.as_ref()),
+            c.paper,
+        );
+        let mut y = top + height + 21;
+        let title = display_title(book);
+        let end = c.line_end(title, width, 23, Face::Serif);
+        c.text(
+            Rect(x, y, width, 27),
+            &title[..end],
+            23,
+            Face::Serif,
+            c.ink,
+            true,
+        );
+        y += 28;
+        if end < title.len() {
+            c.text(
+                Rect(x, y, width, 25),
+                title[end..].trim_start(),
+                21,
+                Face::Serif,
+                c.ink,
+                true,
+            );
+            y += 25;
+        }
+        let (format, status) = Self::detail_labels(cat, book, preview);
+        for (text, color) in [
+            (&book.author, c.muted),
+            (&format, c.muted),
+            (&status, c.accent),
+        ] {
+            if !text.is_empty() {
+                c.text(Rect(x, y, width, 21), text, 14, Face::Body, color, true);
+                y += 21;
+            }
+        }
+        y += 15;
+        let available = matches!(
+            book.availability,
+            sinopia_storage::library::Availability::Available
+                | sinopia_storage::library::Availability::Unchecked
+        );
+        if available {
+            let saved = cat.resumable(book) || preview.is_some_and(|p| p.reading.percent.is_some());
+            c.button(
+                Rect(x, y, width, 38),
+                flags.open_action(saved),
+                true,
+                Hit::ReadSelected,
+            );
+            y += 47;
+            let half = (width - 8) / 2;
+            c.button(
+                Rect(x, y, half, 34),
+                flags.favourite_action(),
+                false,
+                Hit::ToggleFavourite,
+            );
+            c.button(
+                Rect(x + half + 8, y, half, 34),
+                flags.finished_action(),
+                false,
+                Hit::ToggleFinished,
+            );
+            y += 43;
+        }
+        c.button(Rect(x, y, width, 34), "Book details", false, Hit::Details);
+        Self::excerpt(c, preview.map(|p| &p.reading), x, width, y + 56, bottom);
     }
 
     pub(super) fn draw_panel(&self, cat: &Catalog, c: &mut Canvas<'_>, panel: Panel) {

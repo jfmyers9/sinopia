@@ -49,7 +49,7 @@ pub(crate) fn scale_percent(scale_factor: f64) -> u16 {
 struct Screen {
     window: Rc<Window>,
     surface: Surface<Rc<Window>, Rc<Window>>,
-    presented: Option<Viewport>,
+    presented: Option<Presented>,
     #[cfg(target_os = "macos")]
     appearance: Option<(PhysicalSize<u32>, [u32; 256])>,
 }
@@ -121,7 +121,7 @@ impl Screen {
             .map_or(default_colors, |(_, colors)| (colors[255], colors[0]));
         #[cfg(not(target_os = "macos"))]
         let (paper, ink) = default_colors;
-        view.paint_shelf(&mut buffer, width, paper, ink);
+        let input = view.paint_window(&mut buffer, width, paper, ink, viewport);
         view.paint_color(
             frame,
             &mut buffer,
@@ -129,7 +129,10 @@ impl Screen {
             (viewport.left, viewport.top, viewport.w, viewport.h),
         );
         buffer.present()?;
-        self.presented = Some(viewport);
+        self.presented = Some(Presented {
+            page: viewport,
+            input,
+        });
         Ok(())
     }
 }
@@ -137,14 +140,43 @@ impl Screen {
 // Keep the panel fixed when resizing the host window. Nearest-neighbor
 // sampling preserves the panel's gray values, including on Retina displays.
 #[derive(Clone, Copy)]
-struct Viewport {
+pub struct Viewport {
+    frame_h: usize,
     left: usize,
     top: usize,
     w: usize,
     h: usize,
 }
 
+/// Input coordinates for the last successfully presented surface. Compact
+/// menus live in the book frame. Desktop panels paint in physical window pixels.
+#[derive(Clone, Copy)]
+pub enum InputSpace {
+    Page,
+    Window(usize, usize),
+}
+
+impl InputSpace {
+    pub fn window(pixels: &[u32], width: usize) -> Self {
+        Self::Window(width, pixels.len() / width)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Presented {
+    page: Viewport,
+    input: InputSpace,
+}
+
 impl Viewport {
+    pub fn window_y(self, y: usize) -> usize {
+        self.top + (y * self.h).div_ceil(self.frame_h)
+    }
+
+    pub fn page_point(self, frame: &Frame, x: u16, y: u16) -> Option<(u16, u16)> {
+        self.point(frame, PhysicalPosition::new(x.into(), y.into()))
+    }
+
     fn point(self, frame: &Frame, position: PhysicalPosition<f64>) -> Option<(u16, u16)> {
         let (x, y) = (position.x, position.y);
         if !(x >= self.left as f64
@@ -168,6 +200,7 @@ fn blit(frame: &Frame, output: &mut [u32], width: usize, height: usize) -> Viewp
             *dst = u32::from(gray) * 0x010101;
         }
         return Viewport {
+            frame_h: fh,
             left: 0,
             top: 0,
             w: width,
@@ -185,7 +218,13 @@ fn blit(frame: &Frame, output: &mut [u32], width: usize, height: usize) -> Viewp
             *pixel = u32::from(frame.gray_at(x * fw / w, source_y)) * 0x010101;
         }
     }
-    Viewport { left, top, w, h }
+    Viewport {
+        left,
+        top,
+        w,
+        h,
+        frame_h: fh,
+    }
 }
 
 #[derive(PartialEq)]
@@ -245,7 +284,7 @@ impl Pointer {
     fn event(
         &mut self,
         event: &WindowEvent,
-        presented: Option<Viewport>,
+        presented: Option<Presented>,
         frame: &Frame,
         now: Instant,
     ) -> Option<Gesture> {
@@ -282,8 +321,29 @@ impl Pointer {
             self.active = None;
             return None;
         }
-        let point = position.and_then(|pos| presented?.point(frame, pos));
-        self.contact(source, phase, point, now, frame)
+        let (point, size) = match presented {
+            Some(Presented {
+                input: InputSpace::Window(w, h),
+                ..
+            }) => {
+                let point = position.and_then(|p| {
+                    if p.x >= 0. && p.y >= 0. && p.x < w as f64 && p.y < h as f64 {
+                        Some((
+                            u16::try_from(p.x as usize).ok()?,
+                            u16::try_from(p.y as usize).ok()?,
+                        ))
+                    } else {
+                        None
+                    }
+                });
+                (point, (w, h))
+            }
+            _ => (
+                position.and_then(|p| presented?.page.point(frame, p)),
+                (frame.width(), frame.height()),
+            ),
+        };
+        self.contact(source, phase, point, now, size)
     }
 
     fn contact(
@@ -292,7 +352,7 @@ impl Pointer {
         phase: TouchPhase,
         point: Option<(u16, u16)>,
         now: Instant,
-        frame: &Frame,
+        size: (usize, usize),
     ) -> Option<Gesture> {
         match source {
             // Some platforms also send a mouse click for the primary touch.
@@ -340,8 +400,8 @@ impl Pointer {
             return None;
         }
         let gesture = touch::classify(
-            frame.width(),
-            frame.height(),
+            size.0,
+            size.1,
             contact.start,
             point?,
             now.duration_since(contact.time).as_millis() as u64,
@@ -355,6 +415,53 @@ impl Pointer {
         self.active = None;
         gesture.filter(|g| !dragged || matches!(g, Gesture::Swipe(_)))
     }
+}
+
+/// Replay a mouse click through presentation and winit at the specified
+/// physical window size. The book is centred above the reserved footer.
+#[cfg(test)]
+pub(crate) fn window_click(
+    view: &mut dyn WindowView,
+    frame: &Frame,
+    (width, height): (usize, usize),
+    x: u16,
+    y: u16,
+) -> Change {
+    let mut pixels = vec![0; width * height];
+    #[cfg(target_os = "macos")]
+    let page = macos::paint(
+        frame,
+        &mut pixels,
+        width,
+        height,
+        PhysicalSize::new(frame.width() as u32, frame.height() as u32),
+        &appearance::Theme::Paper.palette(false),
+    );
+    #[cfg(not(target_os = "macos"))]
+    let page = Viewport {
+        frame_h: frame.height(),
+        left: (width - frame.width()) / 2,
+        top: 0,
+        w: frame.width(),
+        h: frame.height(),
+    };
+    let input = view.paint_window(&mut pixels, width, 0xfaf9f7, 0x22242a, page);
+    let presented = Some(Presented { page, input });
+    let mut pointer = Pointer::default();
+    let device_id = winit::event::DeviceId::dummy();
+    let now = Instant::now();
+    let mut send = |event| pointer.event(&event, presented, frame, now);
+    let button = |state| WindowEvent::MouseInput {
+        device_id,
+        state,
+        button: MouseButton::Left,
+    };
+    send(WindowEvent::CursorMoved {
+        device_id,
+        position: PhysicalPosition::new(x.into(), y.into()),
+    });
+    assert_eq!(send(button(ElementState::Pressed)), None);
+    send(button(ElementState::Released)).map_or(Change::None, |g| view.touch(g, frame))
 }
 
 const SCROLL_THRESHOLD: f64 = 48.0;
@@ -480,6 +587,7 @@ pub enum ReaderAction {
     Match(Input),
     Bookmark,
     Marks,
+    PassageFilter(sinopia_device::annotations::Filter),
     Remove,
     Advanced,
     Copy,
@@ -603,7 +711,28 @@ pub trait WindowView {
         _viewport: (usize, usize, usize, usize),
     ) {
     }
-    fn paint_shelf(&self, _pixels: &mut [u32], _width: usize, _paper: u32, _ink: u32) {}
+    fn paint_window(
+        &self,
+        _pixels: &mut [u32],
+        _width: usize,
+        _paper: u32,
+        _ink: u32,
+        _page: Viewport,
+    ) -> InputSpace {
+        InputSpace::Page
+    }
+
+    #[cfg(test)]
+    fn paint_shelf(&self, pixels: &mut [u32], width: usize, paper: u32, ink: u32) {
+        let page = Viewport {
+            frame_h: pixels.len() / width,
+            left: 0,
+            top: 0,
+            w: width,
+            h: pixels.len() / width,
+        };
+        self.paint_window(pixels, width, paper, ink, page);
+    }
 
     #[cfg(feature = "networking")]
     fn sync_anchor(&self) -> Option<sinopia_core::ReadingPosition> {
@@ -1443,7 +1572,7 @@ impl ApplicationHandler<(String, String)> for App<'_> {
                     }
                     mac.access.present(
                         page,
-                        viewport,
+                        viewport.page,
                         screen.window.inner_size().width as usize,
                         mac.prefs.footer,
                     );
@@ -1475,7 +1604,7 @@ impl ApplicationHandler<(String, String)> for App<'_> {
                 let Some((x, y)) = self
                     .pointer
                     .cursor
-                    .and_then(|p| screen.presented?.point(&self.frame, p))
+                    .and_then(|p| screen.presented?.page.point(&self.frame, p))
                 else {
                     return;
                 };
@@ -1545,7 +1674,7 @@ impl ApplicationHandler<(String, String)> for App<'_> {
                         || self.view.reader_tools().title == Some("Edit Note"))
                     && let Some(to) = screen
                         .presented
-                        .and_then(|port| port.point(&self.frame, position))
+                        .and_then(|port| port.page.point(&self.frame, position))
                     && self.pointer.drag(to, |action| {
                         self.view.shortcut(Shortcut::Reader(action), &self.frame) != Change::None
                     })
@@ -1790,6 +1919,15 @@ mod tests {
     }
 
     #[test]
+    fn picker_tracks_the_word_in_letterboxed_and_scaled_views() {
+        let frame = Frame::new(800, 480, 800 * 480).unwrap();
+        let view = blit(&frame, &mut vec![0; 800 * 700], 800, 700);
+        assert_eq!(view.window_y(450), 560);
+        let scaled = blit(&frame, &mut vec![0; 400 * 350], 400, 350);
+        assert_eq!(scaled.window_y(450), 280);
+    }
+
+    #[test]
     fn mouse_and_touch_emit_one_release_gesture_and_cancel_on_exit() {
         use Source::*;
         use TouchPhase::*;
@@ -1804,7 +1942,7 @@ mod tests {
                 phase,
                 point,
                 start + Duration::from_millis(ms),
-                &frame,
+                (frame.width(), frame.height()),
             )
         };
         assert_eq!(send(Mouse, Started, a, 0), None);
@@ -1835,7 +1973,13 @@ mod tests {
         send(Touch(5), Started, a, 760);
         pointer.cancel();
         assert_eq!(
-            pointer.contact(Touch(5), Ended, a, start + Duration::from_secs(1), &frame),
+            pointer.contact(
+                Touch(5),
+                Ended,
+                a,
+                start + Duration::from_secs(1),
+                (frame.width(), frame.height())
+            ),
             None
         );
     }
@@ -1859,7 +2003,7 @@ mod tests {
                         phase,
                         Some((x, 140)),
                         start + Duration::from_millis(elapsed),
-                        &frame,
+                        (frame.width(), frame.height()),
                     )
                 };
                 send(Started, 240, 0);
@@ -1881,6 +2025,7 @@ mod tests {
     fn word_drag_consumes_the_release_but_leaves_touch_swipes_alone() {
         let frame = Frame::new(480, 800, 384_000).unwrap();
         let port = Some(Viewport {
+            frame_h: 800,
             left: 0,
             top: 0,
             w: 480,
@@ -1889,7 +2034,13 @@ mod tests {
         let mut pointer = Pointer::default();
         let now = Instant::now();
         let start = (350, 50);
-        pointer.contact(Source::Mouse, TouchPhase::Started, Some(start), now, &frame);
+        pointer.contact(
+            Source::Mouse,
+            TouchPhase::Started,
+            Some(start),
+            now,
+            (frame.width(), frame.height()),
+        );
         assert!(!pointer.drag((352, 50), |_| panic!("jitter")));
         assert!(pointer.drag((200, 50), |action| action
             == ReaderAction::Drag(start, start)));
@@ -1901,14 +2052,25 @@ mod tests {
             state: ElementState::Released,
             button: MouseButton::Left,
         };
-        assert_eq!(pointer.event(&release, port, &frame, now), None);
+        assert_eq!(
+            pointer.event(
+                &release,
+                port.map(|page| Presented {
+                    page,
+                    input: InputSpace::Page
+                }),
+                &frame,
+                now
+            ),
+            None
+        );
         assert!(pointer.active.is_none() && !pointer.selecting);
         pointer.contact(
             Source::Touch(1),
             TouchPhase::Started,
             Some(start),
             now,
-            &frame,
+            (frame.width(), frame.height()),
         );
         assert!(!pointer.drag((30, 50), |_| panic!("touch")));
         assert_eq!(
@@ -1917,7 +2079,7 @@ mod tests {
                 TouchPhase::Ended,
                 Some((30, 50)),
                 now,
-                &frame
+                (frame.width(), frame.height())
             ),
             Some(Gesture::Swipe(touch::Direction::Left))
         );
@@ -1950,7 +2112,15 @@ mod tests {
             })
         };
         let mut send = |event, ready: bool| {
-            pointer.event(&event, ready.then_some(viewport), &frame, Instant::now())
+            pointer.event(
+                &event,
+                ready.then_some(Presented {
+                    page: viewport,
+                    input: InputSpace::Page,
+                }),
+                &frame,
+                Instant::now(),
+            )
         };
         send(cursor(200.0), true);
         send(click(ElementState::Pressed), false);

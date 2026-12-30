@@ -76,12 +76,20 @@ impl<S: crate::progress::DesktopStore<Error: Display>, F: EventSink> ReadingView
         {
             return Change::None;
         }
-        let index = from_list.then_some(self.tools.mark_index);
+        let index = if from_list {
+            let Some(i) = self.tools.selected_mark() else {
+                return Change::None;
+            };
+            Some(i)
+        } else {
+            None
+        };
         let (index, row) = match self.tools.marks.draft(&self.screen, index, true) {
             Ok(pair) => pair,
             Err(message) => return self.feedback(message),
         };
         self.tools.message = None;
+        self.tools.layout.set(None);
         self.tools.note = Some(Draft::new(index, row));
         if from_list {
             Change::Redraw

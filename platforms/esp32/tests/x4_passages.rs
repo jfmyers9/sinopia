@@ -316,3 +316,128 @@ fn floating_toolbar_both_handles_keys_cancel_rejected_refresh_and_save() {
     assert_eq!(panel.0, saved_page);
     assert_eq!(r.app().session().displayed(), anchor);
 }
+
+#[path = "../../../tests/conformance/passages.rs"]
+mod passages;
+
+#[test]
+fn swipe_and_hold_remove_only_the_filtered_highlight() {
+    use sinopia_core::touch::Direction;
+    let card = card::Card::new();
+    let root = &card.0;
+    fs::write(root.join("clock.epub"), card::EPUB).unwrap();
+    let mut panel = Panel::default();
+    let mut r = boot(root, &mut panel);
+    run(&mut r, &mut panel, &[SELECT, SELECT]);
+    let anchor = r.app().session().displayed();
+    let mut expected = passages::install(&root.join("Sinopia"), card::EPUB);
+    run(&mut r, &mut panel, &[SELECT, tap(240, 475), tap(383, 218)]);
+    let swipe = |direction| Input::Reader(Event::Touch(Gesture::Swipe(direction)));
+    let first = panel.0;
+    send(&mut r, &mut panel, swipe(Direction::Left));
+    let second = panel.0;
+    assert_ne!(first, second);
+    send(&mut r, &mut panel, swipe(Direction::Left));
+    assert_eq!(panel.0, second);
+    let hold = Input::Reader(Event::Touch(Gesture::Hold(200, 515)));
+    send(&mut r, &mut panel, hold);
+    assert_ne!(panel.0, second);
+    assert_eq!(stored(root, &r).entries(), expected);
+    send(&mut r, &mut panel, tap(240, 491));
+    assert!(r.reading());
+    assert!(expected.pop().unwrap().end.is_some());
+    assert_eq!(stored(root, &r).entries(), expected);
+    assert_eq!(r.app().session().displayed(), anchor);
+    assert_eq!(r.app().session().tools().totals().turns, 0);
+}
+
+#[test]
+fn buttons_filter_page_cancel_and_remove_only_the_last_highlight() {
+    let card = card::Card::new();
+    let root = &card.0;
+    fs::write(root.join("clock.epub"), card::EPUB).unwrap();
+    let mut panel = Panel::default();
+    let mut reader = boot(root, &mut panel);
+    run(&mut reader, &mut panel, &[SELECT, SELECT]);
+    let anchor = reader.app().session().displayed();
+    let mut expected = passages::install(&root.join("Sinopia"), card::EPUB);
+
+    // Reader menu → saved passages → Highlights. The first page has four
+    // rows. Prev is disabled, so the fifth step reaches Next.
+    run(&mut reader, &mut panel, &[SELECT, NEXT, SELECT]);
+    run(&mut reader, &mut panel, &[NEXT, NEXT, NEXT, NEXT, SELECT]);
+    run(
+        &mut reader,
+        &mut panel,
+        &[NEXT, NEXT, NEXT, NEXT, NEXT, SELECT],
+    );
+    // Next focuses the first row. The third is the last highlight, which
+    // shares its anchor with a bookmark. Removing defaults to Cancel.
+    run(&mut reader, &mut panel, &[NEXT, NEXT, SELECT, NEXT, SELECT]);
+    let confirmation = panel.0;
+    send(&mut reader, &mut panel, SELECT);
+    assert_ne!(panel.0, confirmation);
+    assert_eq!(stored(root, &reader).entries(), expected);
+    send(&mut reader, &mut panel, SELECT);
+    assert_eq!(panel.0, confirmation);
+    run(&mut reader, &mut panel, &[NEXT, SELECT]);
+    assert!(reader.reading());
+    let removed = expected.pop().unwrap();
+    assert!(removed.end.is_some());
+    assert!(
+        expected
+            .iter()
+            .any(|m| m.start == removed.start && m.end.is_none())
+    );
+    assert_eq!(stored(root, &reader).entries(), expected);
+    assert_eq!(reader.app().session().displayed(), anchor);
+    assert_eq!(reader.app().session().tools().totals().turns, 0);
+}
+
+#[test]
+fn long_chapter_heading_fits_detail_and_hold_cancel_restores_the_list() {
+    let card = card::Card::new();
+    let source = card.0.join("source.zip");
+    fs::write(&source, card::EPUB).unwrap();
+    card::rewrite_epub(
+        &source,
+        &card.0.join("long.epub"),
+        "The Harbour Bell",
+        "The Harbour Bell and a very long chapter heading with many words that overflow the display",
+    );
+    let mut panel = Panel::default();
+    let mut reader = boot(&card.0, &mut panel);
+    run(
+        &mut reader,
+        &mut panel,
+        &[SELECT, SELECT, SELECT, NEXT, SELECT, SELECT],
+    );
+    assert!(
+        reader
+            .app()
+            .session()
+            .reader()
+            .chapter_label(0)
+            .unwrap()
+            .len()
+            > 60
+    );
+    let anchor = reader.app().session().displayed();
+    let back = Input::Reader(Event::Button(Button::HoldMiddle));
+    run(
+        &mut reader,
+        &mut panel,
+        &[SELECT, NEXT, SELECT, tap(240, 307), back],
+    );
+    let list = panel.0;
+    send(
+        &mut reader,
+        &mut panel,
+        Input::Reader(Event::Touch(Gesture::Hold(240, 307))),
+    );
+    assert_ne!(list, panel.0);
+    send(&mut reader, &mut panel, SELECT);
+    assert_eq!(list, panel.0);
+    assert_eq!(stored(&card.0, &reader).entries().len(), 1);
+    assert_eq!(reader.app().session().displayed(), anchor);
+}

@@ -10,6 +10,7 @@ import tempfile
 import time
 from xml.etree import ElementTree
 
+from device import verify_pw5
 from verify import EPUB, PANELS, ROOT, desktop_page
 
 HERE = Path(__file__).resolve().parent
@@ -18,7 +19,7 @@ HERE = Path(__file__).resolve().parent
 def build():
     messages = subprocess.check_output([
         "cargo", "build", "--locked", "--offline", "--quiet", "-p", "sinopia-kindle",
-        "--features", "filesystem", "--example", "kindle_device", "--message-format=json",
+        "--features", "bookorbit", "--example", "kindle_device", "--message-format=json-render-diagnostics",
     ], cwd=ROOT, text=True)
     for message in map(json.loads, messages.splitlines()):
         if (message["reason"] == "compiler-artifact" and message["executable"]
@@ -96,7 +97,7 @@ def verify(binary, profile, width, height, size):
             assert (result.returncode == 0) == ok, (case, result.stderr)
             assert not (package / ".running").exists()
             assert not (state / "screen.pgm").exists()
-            return [p.read_bytes() for p in sorted(frames.iterdir())]
+            return [p.read_bytes() for p in sorted(frames.iterdir(), key=lambda p: int(p.name))]
 
         open_book = gesture(600, 250)
         turn = gesture(1100, 800)
@@ -111,7 +112,10 @@ def verify(binary, profile, width, height, size):
         frames = run("read", open_book + ignored + turn + back + back)
         assert len(frames) == 4
         for page in [1, 2]:
-            assert frames[page] == desktop_page(profile, "gray8", width * height, size, page)
+            expected = desktop_page(profile, "gray8", width * height, size, page)
+            footer = width * 120
+            assert frames[page][:-footer] == expected[:-footer]
+            assert min(frames[page][-footer:]) == 0
         position, = state.glob("*.position")
         save = position.read_bytes()
         history = state / "statistics" / (position.stem + ".txt")
@@ -119,6 +123,16 @@ def verify(binary, profile, width, height, size):
         reopened = run("resume", open_book + back + back)
         assert len(reopened) == 3 and reopened[1] == frames[2]
         assert position.read_bytes() == save and int(history.read_text().split()[3], 16) == 1
+        # At matching geometry, compare every pixel. A rejected change must
+        # leave the default intact. A successful choice must survive restart.
+        settings = gesture(1090, height - 70)
+        toolbar = gesture(790, 755)
+        assert len(run("failed-pref", settings + toolbar, ok=False, fail=3)) == 3
+        assert not (state / "touch.txt").exists()
+        plain = run("plain", settings + toolbar + back + open_book + back * 2)
+        assert plain[4] == expected
+        assert run("plain-resume", open_book + back * 2)[1] == expected
+        assert len(run("reset-toolbar", settings + toolbar + back * 2)) == 4
         # The first word of the "tide table" link falls within the right
         # page-turn zone. Send its contact through the real evdev reader,
         # then use the top-edge gesture to dismiss, return and exit.
@@ -134,5 +148,6 @@ def verify(binary, profile, width, height, size):
 
 if __name__ == "__main__":
     reader = build()
+    verify_pw5.verify(reader, desktop_page, gesture)
     for panel in PANELS:
         verify(reader, *panel)

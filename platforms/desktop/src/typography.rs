@@ -24,6 +24,8 @@ use layout::Layout;
 #[cfg(feature = "window")]
 mod advanced;
 #[cfg(feature = "window")]
+pub(crate) mod inspector;
+#[cfg(feature = "window")]
 pub use advanced::Advanced;
 
 const FILE: &str = "typography-v1";

@@ -4,6 +4,9 @@
 
 extern crate alloc;
 
+mod period;
+pub use period::{PeriodStats, duration};
+
 mod overview;
 pub use overview::Overview;
 #[cfg(feature = "filesystem")]
@@ -239,7 +242,7 @@ impl Session {
     }
 }
 
-#[derive(Default, Debug, PartialEq, Eq)]
+#[derive(Clone, Default, Debug, PartialEq, Eq)]
 pub struct Totals {
     pub sessions: u64,
     pub turns: u64,

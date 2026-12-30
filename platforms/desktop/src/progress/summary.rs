@@ -1,5 +1,8 @@
 //! Read-only per-book overlay. The only focused action returns to the page.
-use crate::DEFAULT_FONT;
+use crate::{
+    DEFAULT_FONT,
+    library::dashboard::{Content, Dashboard, Report, Scope},
+};
 use sinopia_core::{
     Frame, TextError,
     controls::{Change, Command, draw_list},
@@ -15,6 +18,7 @@ enum Page {
 
 pub struct Summary {
     page: Page,
+    pub(super) dashboard: Dashboard,
     session_ms: u64,
     session_turns: u64,
     totals: Totals,
@@ -76,6 +80,7 @@ impl Summary {
     pub fn new(totals: Totals, saved: bool) -> Self {
         Self {
             page: Page::Book,
+            dashboard: Dashboard::default(),
             session_ms: 0,
             session_turns: 0,
             totals,
@@ -103,7 +108,31 @@ impl Summary {
         self
     }
 
+    pub fn paint(&self, pixels: &mut [u32], width: usize, scale: f32, paper: u32, ink: u32) {
+        self.dashboard.paint(
+            Content::History(Report {
+                totals: &self.totals,
+                week: self.week,
+                sources: self.sources,
+                scope: Scope::Book {
+                    active: self.page == Page::Session,
+                    saved: self.saved,
+                    elapsed: self.session_ms,
+                    turns: self.session_turns,
+                },
+            }),
+            pixels,
+            width,
+            scale,
+            paper,
+            ink,
+        );
+    }
+
     pub fn navigate(&mut self, command: Command) -> Change {
+        if matches!(command, Command::Left | Command::Right) {
+            return self.dashboard.navigate(command);
+        }
         self.page = match (self.page, command) {
             (Page::Book, Command::Down) => Page::Session,
             (Page::Session, Command::Up) => Page::Book,
@@ -166,9 +195,7 @@ impl Summary {
         }
         rows.push(format!("Undated   {}", elapsed(totals.undated_ms)));
         if let Some(week) = &self.week {
-            let total = week
-                .iter()
-                .fold(0u64, |sum, d| sum.saturating_add(d.active_ms));
+            let total = sinopia_statistics::PeriodStats::week(week).active_ms;
             let label = super::statistics::week_label(self.sources.is_some(), compact);
             rows.push(format!("{label}   {}", elapsed(total)));
             let epoch = OffsetDateTime::UNIX_EPOCH.date();
