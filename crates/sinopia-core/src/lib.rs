@@ -16,6 +16,19 @@ pub use epub::xpointer;
 pub mod location;
 mod position;
 pub mod selection;
+/// How to indent EPUB prose when the stored pixel indent is zero.
+/// A positive pixel indent always takes precedence.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum IndentMode {
+    /// Honor the publisher's indent where specified.
+    #[default]
+    Publisher,
+    /// Also indent ordinary paragraphs without a rule by one em.
+    Auto,
+    /// Use the reader's pixel choice, including a flush left edge.
+    Fixed,
+}
+
 /// Optional refinements to the base text style, in panel pixels. Unset
 /// margins inherit the style.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -27,6 +40,9 @@ pub struct LayoutOptions {
     /// Extra pixels between paragraphs, beyond normal line spacing.
     pub paragraph_gap: u16,
     pub indent: u16,
+    pub indent_mode: IndentMode,
+    /// Ignore CSS block spacing and indentation. Structural breaks remain.
+    pub ignore_publisher_spacing: bool,
     pub bold: bool,
     pub hyphenate: bool,
 }

@@ -13,6 +13,7 @@ fn options() -> LayoutOptions {
         paragraph_gap: 8,
         bold: true,
         hyphenate: true,
+        ..Default::default()
     }
 }
 

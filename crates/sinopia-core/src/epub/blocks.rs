@@ -11,7 +11,7 @@ use alloc::{rc::Rc, vec::Vec};
 
 const BLOCK: usize = 4096;
 const HEADER: usize = 6;
-const SPAN_BYTES: usize = 5;
+const SPAN_BYTES: usize = 8;
 
 pub(super) struct Block {
     pub base: usize,
@@ -50,7 +50,7 @@ impl Block {
         for chunk in span_bytes.as_chunks::<SPAN_BYTES>().0 {
             let start = u16::from_le_bytes([chunk[0], chunk[1]]) as usize;
             let stop = u16::from_le_bytes([chunk[2], chunk[3]]) as usize;
-            let flags = StyleFlags::from_bits(chunk[4])?;
+            let flags = StyleFlags::from_bits(u32::from_le_bytes(chunk[4..].try_into().ok()?))?;
             if flags.is_empty()
                 || start < prev_end
                 || start >= stop
@@ -162,7 +162,7 @@ pub(super) fn store(
             if a < b {
                 bytes.extend_from_slice(&((a - start) as u16).to_le_bytes());
                 bytes.extend_from_slice(&((b - start) as u16).to_le_bytes());
-                bytes.push(span.flags.bits());
+                bytes.extend_from_slice(&span.flags.packed().to_le_bytes());
             }
         }
         bytes.extend_from_slice(section.title.as_bytes());

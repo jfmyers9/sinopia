@@ -124,6 +124,7 @@ impl Reader {
                 paragraph_gap: layout.paragraph_gap(),
                 bold: layout.bold(),
                 hyphenate: layout.hyphenate(),
+                ..Default::default()
             };
             if options != LayoutOptions::default() {
                 book = book.with_layout(options)?;

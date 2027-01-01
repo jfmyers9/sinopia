@@ -53,6 +53,7 @@ impl PackedType {
             indent: px()?,
             bold: flags & 2 != 0,
             hyphenate: flags & 4 != 0,
+            ..Default::default()
         };
         Some(Self {
             face,

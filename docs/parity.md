@@ -1,5 +1,12 @@
 # Feature parity by platform
 
+## Round 46 · EPUB paragraphs and section breaks
+
+In progress from `a533146f`. The X4 Pro baseline renders publisher
+indentation, a two-em top margin, empty paragraphs and repeated breaks
+like ordinary paragraphs. Check layout and saved passages across hosts
+and record simulated results separately from physical evidence.
+
 ## X4 Pro page turn performance
 
 ### Overlapping display work on the X4 Pro

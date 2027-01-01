@@ -101,6 +101,7 @@ impl Layout {
             indent: fields.next()?.parse().ok()?,
             bold: fields.next()?.parse().ok()?,
             hyphenate: fields.next()?.parse().ok()?,
+            ..Default::default()
         };
         let justified = fields.next()?.parse().ok()?;
         fields

@@ -9,6 +9,25 @@ and reopen it after restarting. The same passage is visible, the book
 is first in Continue Reading, and the reading session is counted once.
 The entire flow works offline with directional controls, select and back.
 
+## Round 46 · EPUB paragraphs and section breaks
+
+Start from integrated local main `a533146f`. Preserve the difference
+between a line break, an ordinary paragraph and a change of scene. Keep
+the normalized text and all book positions stable. Use the same layout
+when turning, preparing a page ahead, jumping and reopening a book.
+
+| Owner | Work and acceptance |
+| --- | --- |
+| Publisher CSS · `codex/epub-css-r46` | Bounded indentation and vertical spacing in the existing style cascade. Check linked, embedded and inline rules and invalid input. |
+| Reader Experience · `codex/reader-r46` | Shared text layout, paging and layout keys. Verify indents with justification, scene boundaries, continuation lines and narrow pages. |
+| Hardware · `codex/hardware-r46` | X4 reading defaults, book overrides and preference records. Check touch, page keys, reset and reopen. |
+| Integration · `codex/x4-calendar-integration` | Shared layout options, XHTML flow and cache representation, host compatibility, cross-platform checks, X4 simulator and firmware build. |
+
+CSS supplies block measurements to the XHTML flow. Layout and X4
+preferences use the shared core interface. Compare a zero paragraph
+gap with intentional space, check old saves and benchmark prepared
+turns. Track [results in parity](parity.md#round-46--epub-paragraphs-and-section-breaks).
+
 ## Round 45 · Full-featured, high-performance dictionaries
 
 Integrated from local main `f8c9574a`. [Install the original extracted

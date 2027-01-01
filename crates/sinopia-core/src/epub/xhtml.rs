@@ -9,7 +9,7 @@ use core::ops::Range;
 
 /// Compact bitflags for block and inline text styles.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(crate) struct StyleFlags(u8);
+pub(crate) struct StyleFlags(u32);
 
 impl StyleFlags {
     pub const NONE: Self = Self(0);
@@ -29,8 +29,37 @@ impl StyleFlags {
         self.0 = (self.0 & !mask.0) | flags.0;
     }
 
-    pub const fn from_bits(bits: u8) -> Option<Self> {
+    // Store block geometry on the first scalar of the block only. These
+    // bits fit the existing alignment padding of StyleSpan on both targets.
+    const PROSE: Self = Self(1 << 24);
+    const FLUSH: Self = Self(1 << 25);
+    const SCENE: Self = Self(1 << 26);
+
+    pub const fn prose_start(self) -> bool {
+        self.contains(Self::PROSE)
+    }
+
+    pub const fn flush_start(self) -> bool {
+        self.contains(Self::FLUSH)
+    }
+
+    pub const fn scene_start(self) -> bool {
+        self.contains(Self::SCENE)
+    }
+
+    pub const fn publisher_indent(self) -> Option<u8> {
+        ((self.0 >> 8) as u8).checked_sub(1)
+    }
+
+    pub const fn space_before(self) -> u8 {
+        (self.0 >> 16) as u8
+    }
+
+    pub const fn from_bits(bits: u32) -> Option<Self> {
         let flags = Self(bits);
+        if bits >> 27 != 0 || flags.space_before() == 255 {
+            return None;
+        }
         if flags.contains(Self::ALIGN) || flags.contains(Self::SCRIPT) {
             None
         } else {
@@ -38,8 +67,12 @@ impl StyleFlags {
         }
     }
 
-    pub const fn bits(self) -> u8 {
+    pub const fn packed(self) -> u32 {
         self.0
+    }
+
+    pub const fn bits(self) -> u8 {
+        self.0 as u8
     }
 
     pub const fn is_empty(self) -> bool {
