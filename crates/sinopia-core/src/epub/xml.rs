@@ -493,6 +493,8 @@ mod tests {
             <p align='right'>H<sub>2</sub>O <span style='vertical-align: super'>é</span></p>\
             <ol start='4'><li>Four<ul><li>Nested <strong>bold</strong></li></ul></li><li>Five</li></ol>\
             <hr/>\
+            <section><p style='text-indent:1.5em;margin-top:2em'>Été</p>\
+            <p/><p>Quiet<br/><br/>Loud</p></section>\
             <blockquote><p>Quoted <i>italic</i></p><p><b>Bold</b> line</p></blockquote>\
             <dl><dt>Term</dt><dd>Def</dd></dl>\
             <figure><img alt='Map'/><figcaption>Caption</figcaption></figure>\

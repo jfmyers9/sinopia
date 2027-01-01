@@ -1,3 +1,4 @@
+mod boundary;
 pub(super) mod sheets;
 mod styles;
 use super::{
@@ -157,6 +158,8 @@ enum Prefix {
 #[derive(Default)]
 pub(super) struct Flow {
     gap: usize,
+    boundary: boundary::Boundary,
+    first: StyleFlags,
     space: bool,
     space_flags: StyleFlags,
     prefix: Option<Prefix>,
@@ -215,6 +218,7 @@ impl Flow {
     }
 
     fn emit_raw(&mut self, out: &mut Output, ch: char, flags: StyleFlags) -> Result<()> {
+        let flags = flags.union(core::mem::take(&mut self.first));
         let at = out.text.len();
         out.text.push(ch);
         self.last = Some(ch);
@@ -225,6 +229,12 @@ impl Flow {
     }
 
     fn flush_separators(&mut self, out: &mut Output, next_inline: StyleFlags) -> Result<()> {
+        let start = self.last.is_none() || self.gap > 0;
+        let first = if start {
+            self.boundary.take(self.gap, self.last.is_some())
+        } else {
+            StyleFlags::NONE
+        };
         if let Some(last) = self.last {
             if self.gap > 0 {
                 let flags = self.sep_flags(StyleFlags::NONE);
@@ -240,6 +250,7 @@ impl Flow {
         self.space = false;
         self.space_flags = StyleFlags::NONE;
         self.gap = 0;
+        self.first = first;
         Ok(())
     }
 
@@ -382,6 +393,10 @@ impl Flow {
                     return Ok(());
                 }
                 self.styles.open(&tag, &self.sheet)?;
+                if spacing(tag.name) != 0 {
+                    self.boundary
+                        .open(tag.name, &self.styles, self.last.is_some());
+                }
                 if matches!(tag.name, "ul" | "ol") {
                     self.block(if self.list_depth == 0 { 2 } else { 1 });
                 } else if tag.name == "dt" {
@@ -395,6 +410,7 @@ impl Flow {
                 }
                 match tag.name {
                     "br" => {
+                        self.boundary.hard_break();
                         self.gap += 1;
                         if self.gap > 8192 {
                             return Err(EpubError::Limit);
@@ -468,6 +484,9 @@ impl Flow {
             }
             Event::Text(s) => self.push(out, s)?,
             Event::Close(tag) => {
+                if spacing(tag) != 0 {
+                    self.boundary.close(tag, &self.styles, self.last.is_some());
+                }
                 self.styles.close();
                 if HEADINGS.contains(&tag) && self.heading {
                     if self.heading_started {
@@ -617,6 +636,54 @@ mod tests {
     }
 
     #[test]
+    fn structural_breaks_are_distinct_without_new_position_bytes() {
+        for body in [
+            "<p>A</p><p> </p><p>B</p>",
+            "<section><p>A</p></section><section><p>B</p></section>",
+            "<p>A<br/><br/>B</p>",
+        ] {
+            let out = parse(body);
+            assert_eq!(out.text, "A\n\nB");
+            let flags = flags_at(&out.spans, 3);
+            assert!(flags.scene_start() && flags.flush_start(), "{body}");
+            assert_eq!(flags_at(&out.spans, 2), StyleFlags::NONE);
+        }
+        for body in [
+            "<p>A</p><p>B</p>",
+            "<p>A</p><p hidden=''/><p>B</p>",
+            "<p>A<br/>B</p>",
+        ] {
+            assert!(parse(body).spans.is_empty(), "{body}");
+        }
+        let out = parse("<h2>Sea</h2><p>After</p><p>Ordinary</p>");
+        assert!(flags_at(&out.spans, 5).flush_start());
+        assert!(!flags_at(&out.spans, 12).flush_start());
+    }
+
+    #[test]
+    fn margins_and_indent_attach_only_to_the_first_visible_scalar() {
+        let out = parse(
+            "<p style='margin-bottom:1em'>A</p>\
+            <div style='text-indent:1.5em'><p style='margin:2em 0 4px'><em>Été</em> rose</p>\
+            <p style='text-indent:0'>Next</p></div>",
+        );
+        assert_eq!(out.text, "A\n\nÉté rose\n\nNext");
+        let start = flags_at(&out.spans, 3);
+        assert!(start.contains(StyleFlags::ITALIC));
+        assert_eq!(
+            (start.publisher_indent(), start.space_before()),
+            (Some(152), 160)
+        );
+        assert_eq!(flags_at(&out.spans, 5), StyleFlags::ITALIC);
+        let next = flags_at(&out.spans, out.text.find("Next").unwrap());
+        assert_eq!((next.publisher_indent(), next.space_before()), (Some(0), 4));
+        assert_eq!(StyleFlags::from_bits(start.packed()), Some(start));
+        assert_eq!(StyleFlags::from_bits(255 << 16), None);
+        assert_eq!(StyleFlags::from_bits(1 << 31), None);
+        assert_eq!(size_of::<StyleSpan>(), 3 * size_of::<usize>());
+    }
+
+    #[test]
     fn ordered_and_nested_lists_respect_start_value_and_depth_bounds() {
         let out = parse(
             "<p>Intro</p>\
@@ -658,7 +725,8 @@ mod tests {
     fn list_marker_stays_upright_when_item_starts_with_emphasis() {
         let out = parse("<ol><li><em>Important</em> note</li></ol>");
         assert_eq!(out.text, "1. Important note");
-        assert_eq!(flags_at(&out.spans, 0), StyleFlags::NONE);
+        assert!(flags_at(&out.spans, 0).flush_start());
+        assert_eq!(flags_at(&out.spans, 0).bits(), 0);
         assert_eq!(flags_at(&out.spans, 3), StyleFlags::ITALIC);
         assert_eq!(
             flags_at(&out.spans, out.text.find("note").unwrap()),
