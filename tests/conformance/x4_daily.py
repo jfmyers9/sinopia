@@ -8,6 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
+from paragraphs import paragraph_book
 from simulator import BOOK, ID
 from touch import dictionaries, replay, tap
 
@@ -131,6 +132,44 @@ class Daily(unittest.TestCase):
             for index, right in enumerate(ends[1:], 1):
                 if index not in endings:
                     self.assertTrue(442 <= right <= 444, (index, right))
+
+    def test_publisher_and_structural_spacing_survive_alignment_and_wake(self):
+        # The same ink gives exact relative x/y coordinates across paragraphs.
+        book = self.root / "publisher.epub"
+        paragraph_book(book)
+
+        def lines(frame):
+            pixels = frame.read_bytes().split(b"\n", 3)[3]
+            left = [pixels[y * 480:(y + 1) * 480].find(b"\0") for y in range(740)]
+            runs = [list(rows) for ink, rows in groupby(enumerate(left), lambda p: p[1] >= 0) if ink]
+            self.assertEqual(len(runs), 10)
+            return [(min(x for y, x in run), run[0][0]) for run in runs[1:]]
+
+        apply = tap(350, 740)
+        for name, options in [
+            ("justified", []), ("left", [tap(230, 480), apply]),
+            ("ignore", [tap(230, 608), tap(230, 640), apply, apply]),
+            ("zero", [tap(230, 608), tap(424, 448), apply, apply]),
+        ]:
+            folder = self.root / name
+            keys = [LIBRARY, OPEN] + ([MENU, TYPE] + options if options else []) + ["power", "wake"]
+            page, _, awake = replay(folder / "card", "x4-daily", keys, book=book,
+                                    frames=folder / "frames")[-3:]
+            self.assertEqual(awake.read_bytes(), page.read_bytes())
+            positions = lines(page)
+            left, start = positions[0]
+            step = positions[1][1] - start
+            offsets = [x - left for x, _ in positions]
+            gaps = [b[1] - a[1] - step for a, b in zip(positions, positions[1:])]
+            em = gaps[-1]
+            self.assertGreater(em, 10)
+            self.assertEqual(gaps, [0, 0, 0, 0, 0 if name == "ignore" else 2 * em, em, em, em])
+            expected = [0, 0, em, (3 * em + 1) // 2, 0, 0, 0, 0, 0]
+            if name == "ignore":
+                expected = [0, 0, em, em, em, em, 0, 0, 0]
+            if name == "zero":
+                expected = [0] * 9
+            self.assertEqual(offsets, expected)
 
     def test_paragraph_gap_in_book_and_footnote(self):
         # Identical ink makes the baseline deltas directly measurable. Only

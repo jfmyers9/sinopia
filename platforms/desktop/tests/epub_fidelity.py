@@ -73,6 +73,17 @@ class Fidelity(unittest.TestCase):
         self.assertEqual(linked, self.export(TITLE + ASSET + MIXED))
         self.assertGreater(linked.count(79), 1000)
 
+    def test_paragraph_indents_and_scene_spacing_from_linked_css(self):
+        body = '<p>Morning</p><p class="later">Evening</p>'
+        plain = self.export(body)
+        for rule in ["text-indent:1.5em", "margin-top:2em", "padding-block-start:24px"]:
+            with self.subTest(rule=rule):
+                linked = self.export(body, css=".later {" + rule + "}")
+                inline = self.export(body.replace('class="later"', f'style="{rule}"'))
+                self.assertTrue(linked == inline)
+                self.assertTrue(linked != plain)
+        self.assertTrue(self.export(body.replace("</p><p", "</p><p/><p")) != plain)
+
     def test_empty_alt_and_non_text_spines(self):
         plain = self.export(TITLE + MIXED)
         self.assertNotEqual(self.export(TITLE + MAP + MIXED), plain)

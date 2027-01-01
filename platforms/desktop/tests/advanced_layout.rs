@@ -50,7 +50,8 @@ fn advanced_layout_matches_x4_body_pixels() {
         tap(420, 256),
         tap(240, 320),
         tap(420, 384),
-        tap(420, 448),
+        tap(420, 448), // Auto to fixed zero
+        tap(420, 448), // 1 px, matching the desktop export
         tap(420, 512),
         tap(420, 576),
         tap(340, 748), // Done
@@ -64,6 +65,7 @@ fn advanced_layout_matches_x4_body_pixels() {
     assert_eq!(session.tools().totals().turns, 0);
     assert!(session.reader().justified());
     assert!(session.reader().layout_options().bold);
+    assert_eq!(session.reader().layout_options().indent, 1);
     // The daily footer reserves a minimum of 54 pixels even when the
     // requested bottom margin is smaller. It has no desktop equivalent.
     let pgm = Command::new(env!("CARGO_BIN_EXE_sinopia"))

@@ -102,3 +102,30 @@ test('X4 Pro and Web match through tap, swipe, reflow and an interior-anchor res
   restore(reopened, 25, 31, restart.at(-1), 774);
   assert.equal(readFileSync(position, 'utf8'), saved);
 });
+
+test('publisher indents and scene breaks match in Web and the portable X4 reader', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'sinopia spacing '));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, 'publisher.epub');
+  execFileSync('python3', ['-B', join(root, 'tests/conformance/paragraphs.py'), path]);
+  const frames = join(dir, 'frames');
+  execFileSync(simulator, [
+    '--device', 'x4-pro', '--book', path, '--root', join(dir, 'card'),
+    '--frames', frames, '--script', 'right left',
+  ], { env: {}, timeout: 45000 });
+  const pages = readdirSync(frames).filter(f => f.endsWith('.pgm')).sort();
+  assert.equal(pages.length, 3);
+  const book = new EpubBook(readFileSync(path));
+  t.after(() => book.free());
+  const reader = book.layout(480, 800, 24, 30, 6, 0, 'serif');
+  t.after(() => reader.free());
+  comparePage(join(frames, pages[0]), reader);
+  for (const [index, next] of [[1, true], [2, false]]) {
+    assert.ok(reader.turn(next));
+    assert.equal(reader.event, 'Turn');
+    assert.equal(reader.should_save_position, true);
+    comparePage(join(frames, pages[index]), reader);
+  }
+  assert.deepEqual([reader.chapter, reader.start], [0, 0]);
+  assert.deepEqual(readFileSync(join(frames, pages[0])), readFileSync(join(frames, pages[2])));
+});
