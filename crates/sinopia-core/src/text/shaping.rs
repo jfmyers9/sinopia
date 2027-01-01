@@ -101,7 +101,8 @@ impl TextReader<'_> {
             }
             while let Some(&(at, next)) = clusters.peek() {
                 if at + next.len() - start > MAX_BYTES
-                    || cursor.flags_at(base + at) != flags
+                    // Block metadata on the first glyph does not change its face.
+                    || cursor.flags_at(base + at).bits() != flags.bits()
                     || !(kind(next) == group
                         || (group == Group::RightToLeft
                             && next == " "

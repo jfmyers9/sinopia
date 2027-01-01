@@ -17,6 +17,7 @@ use ab_glyph::{Font, FontRef, GlyphId, PxScaleFont, ScaleFont, point};
 use alloc::{borrow::Cow, boxed::Box, rc::Rc, vec::Vec};
 use core::{cell::OnceCell, fmt, ops::Range};
 pub use jump::Jump;
+use layout::Start;
 use pages::Pages;
 pub use search::{Search, SearchError, SearchHit};
 use unicode_segmentation::UnicodeSegmentation;
@@ -487,8 +488,8 @@ impl<'a> TextReader<'a> {
         if book.cache.is_some() {
             // Page breaks depend on the actual fonts, even at identical em sizes.
             let mut id = BookId(u64::from(crc32fast::hash(fonts.regular)));
-            // Zero-gap EPUB paragraphs no longer occupy a blank line.
-            id.feed(b"layout-v3");
+            // Publisher block geometry can change pagination at any point.
+            id.feed(b"layout-v4");
             for extra in [fonts.italic, fonts.bold, fonts.bold_italic] {
                 match extra {
                     Some(bytes) => {
@@ -1382,9 +1383,10 @@ impl<'a> TextReader<'a> {
             book.is_some(),
             0,
             spans,
-            at == 0
-                || book.is_some_and(|b| b.chapters()[b.chapter_at(at)].start == at)
-                || breaks::paragraph(&text[..at], book.is_some()),
+            Start::at(
+                at == 0 || book.is_some_and(|b| b.chapters()[b.chapter_at(at)].start == at),
+                breaks::paragraph(&text[..at], book.is_some()),
+            ),
         )
     }
 
@@ -1905,8 +1907,10 @@ impl<'a> Metrics<'a> {
         epub: bool,
         span_base: usize,
         spans: &'b [StyleSpan],
-        mut paragraph: bool,
+        initial: Start,
     ) -> impl Iterator<Item = Line> + 'b {
+        let page_start = at;
+        let mut paragraph = initial != Start::Continuation;
         let mut top = if at == 0 { self.first_inset } else { 0 };
         let chapter_end = text.len();
         core::iter::from_fn(move || {
@@ -1924,14 +1928,27 @@ impl<'a> Metrics<'a> {
             let right_aligned = flags.contains(StyleFlags::RIGHT);
             let font = self.typeface(heading);
             let scale = font.height();
-            if (self.height.saturating_sub(top) as f32) < scale {
+            let whole = scale as usize;
+            let ink = whole + usize::from(scale > whole as f32);
+            let first = at == page_start;
+            paragraph |= flags.prose_start();
+            let gap = self.block_gap(flags, paragraph, first);
+            // Keep a scene boundary visible even at the top of a page,
+            // while always making progress on a one-line viewport.
+            if first {
+                top += gap
+                    .min(usize::from(self.font_size))
+                    .min(self.height.saturating_sub(top + ink));
+            } else {
+                top += gap;
+            }
+            if self.height.saturating_sub(top) < ink {
                 return None;
             }
             let y = top;
-            let whole = scale as usize;
-            top += whole + usize::from(scale > whole as f32) + self.gap;
+            top += ink + self.gap;
             let indent = if paragraph && !heading && !centered && !right_aligned && !blockquote {
-                self.options.indent
+                self.first_indent(flags, first && initial == Start::Chapter)
             } else {
                 0
             };
@@ -1949,9 +1966,6 @@ impl<'a> Metrics<'a> {
                 (at, paragraph) = epub_line_end(text, at, bottom);
             } else {
                 paragraph = breaks::paragraph(&text[..at], false);
-            }
-            if paragraph {
-                top += usize::from(self.options.paragraph_gap);
             }
             Some(Line {
                 indent,

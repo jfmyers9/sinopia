@@ -1,7 +1,7 @@
 //! Chapter pagination over a sliding input window. The committed page owns
 //! its text so indexing, seeking and failed reads cannot disturb the display.
 mod prerender;
-use super::{Line, Metrics};
+use super::{Line, Metrics, Start};
 use crate::{
     CacheKey, EpubError, Publication,
     epub::{StyleSpan, Window, slice_spans},
@@ -257,11 +257,13 @@ impl Pages {
             }
             #[cfg(feature = "illustrations")]
             let mut flow = DiagramLayout::new(w, start, metrics);
-            let paragraph =
-                start == 0 || super::breaks::paragraph(&w.section.text()[..offset], true);
-            for line in metrics.lines(&text[..safe], 0, true, offset, w.spans(), paragraph) {
+            let initial = Start::at(
+                start == 0,
+                super::breaks::paragraph(&w.section.text()[..offset], true),
+            );
+            for line in metrics.lines(&text[..safe], 0, true, offset, w.spans(), initial) {
                 #[cfg(feature = "illustrations")]
-                let Some(line) = flow.place(line, &mut page)? else {
+                let Some(line) = flow.place(line, end == 0, &mut page)? else {
                     break;
                 };
                 end = line.end;
@@ -326,7 +328,7 @@ impl Pages {
     // A cached window may begin exactly at a page boundary. Keep enough
     // preceding bytes for two LFs or a UTF-8 paragraph separator.
     fn context(metrics: &Metrics<'_>, start: usize) -> usize {
-        if metrics.options.indent == 0 {
+        if metrics.options.indent == 0 && metrics.options.indent_mode != crate::IndentMode::Auto {
             start
         } else {
             start.saturating_sub(3)
@@ -604,7 +606,12 @@ impl<'a> DiagramLayout<'a> {
     // Reserve space before the line containing the insertion point. Break
     // before that line when it and its diagram would straddle a page. This
     // same calculation runs for indexing, restores and whole-book jumps.
-    fn place(&mut self, mut line: Line, page: &mut Option<&mut Page>) -> Result<Option<Line>> {
+    fn place(
+        &mut self,
+        mut line: Line,
+        first: bool,
+        page: &mut Option<&mut Page>,
+    ) -> Result<Option<Line>> {
         let m = self.metrics;
         let n = self
             .remaining
@@ -625,7 +632,8 @@ impl<'a> DiagramLayout<'a> {
         }
         let gap = (m.gap + 4).min(m.height / 12);
         let desired = if self.full { m.height } else { m.height / 3 };
-        if line.top > 0 && (space < desired + gap + ink || self.count >= 4) {
+        // A publisher margin above the first line is still an empty page.
+        if !first && (space < desired + gap + ink || self.count >= 4) {
             return Ok(None);
         }
         let h = if self.full {
