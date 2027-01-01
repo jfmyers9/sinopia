@@ -2,7 +2,10 @@
 //! resources once during bounded metadata discovery. Each chapter selects
 //! its linked rules and its own head styles in document order. No style
 //! changes normalized text or performs I/O in a decoder step.
-use super::{StyleFlags, styles::Declarations};
+use super::{
+    StyleFlags,
+    styles::{Cascade, Declarations},
+};
 use crate::{
     BookId, ReadAt,
     epub::{
@@ -115,7 +118,7 @@ impl Catalogue {
     // CSS revisions change the disposable spans and page index even when
     // the XHTML and the user's durable progress identity remain unchanged.
     pub fn cache_id(&self, mut id: BookId) -> BookId {
-        id.feed(b"publisher-styles-v1");
+        id.feed(b"publisher-styles-v2");
         id.feed(&(self.max_rules as u32).to_le_bytes());
         id.feed(&(self.max_bytes as u32).to_le_bytes());
         id.feed(&[self.sheets.len() as u8]);
@@ -222,7 +225,7 @@ impl Sheet {
         tag: &Tag<'_, '_>,
         block: bool,
         flags: &mut StyleFlags,
-        ranks: &mut [u8; 4],
+        cascade: &mut Cascade,
     ) {
         if self.groups.is_empty() {
             return;
@@ -232,7 +235,8 @@ impl Sheet {
         for group in &self.groups {
             for rule in group.iter() {
                 if rule.matches(tag.name, classes, id) {
-                    rule.properties.apply(rule.specificity, block, flags, ranks);
+                    rule.properties
+                        .apply(rule.specificity, block, flags, cascade);
                 }
             }
         }
