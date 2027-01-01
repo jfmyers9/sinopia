@@ -2,10 +2,36 @@
 
 ## Round 46 · EPUB paragraphs and section breaks
 
-In progress from `a533146f`. The X4 Pro baseline renders publisher
-indentation, a two-em top margin, empty paragraphs and repeated breaks
-like ordinary paragraphs. Check layout and saved passages across hosts
-and record simulated results separately from physical evidence.
+The shared renderer preserves explicit scene breaks even when the
+reader sets the paragraph gap to zero. It interprets first-line indents,
+vertical margins and padding from the supported subset of publisher CSS.
+See [settings on X4 Pro](../platforms/esp32/README.md#reading-on-the-x4-pro-with-x4-daily)
+and the [round plan](roadmap.md#round-46--epub-paragraphs-and-section-breaks).
+
+| Check | Observed result |
+| --- | --- |
+| X4 daily simulator | With the 24 px face, an ordinary paragraph indented 24 px, a 1.5em rule indented 36 px and a 2em top margin added 48 px. A single line break stayed flush. Empty paragraphs, repeated breaks and section boundaries added a 24 px gap. Both alignments, fixed zero and the CSS switch survived wake. |
+| Simulated upgrade | The old simulator turned five pages in a generated EPUB and saved byte 3006 with a v2 book override. Round 46 reopened that card at byte 3006, kept all five turns and left the settings file untouched. The reflowed page matched on sleep and wake. |
+| Web and X4 portable profile | The [same EPUB](../tests/conformance/paragraphs.py) matched pixel for pixel at 480 × 800 in monochrome on open, Next and Previous. The X4 daily reader separately adds Auto indentation. |
+| Desktop | Page exports matched for linked and inline declarations. Indents, margins, padding and an empty paragraph each changed the rendered page. |
+| Shared Rust | Cold and cached seeks retained indents at bytes 4096 and 8192. Reflow, jump, highlight, prerender and reference mapping tests passed. The portable core compiled for `thumbv7em-none-eabi`. |
+| Kindle and Waveshare | Existing host checks passed. Specific scene spacing on these screens still needs a visual check. |
+| Physical X4 Pro | The full app built. The new layout has not been flashed or timed on the device. |
+
+The [release benchmark](../platforms/esp32/README.md#page-turn-performance)
+ran 264 forward turns per mode per build on the same Mac. The generated
+prose reflows under Auto, so each build compares prepared and immediate
+frames and positions against its own layout.
+
+| Host measurement | Before · `a533146f` | Round 46 · `05293469` |
+| --- | ---: | ---: |
+| Median time to display call, prepared | 46 µs | 49 µs |
+| Median time to display call, immediate | 398 µs | 413 µs |
+| Median complete prepared step with host save | 9.686 ms | 9.639 ms |
+| Peak extra Rust heap during preparation | 109,238 bytes | 109,142 bytes |
+
+These measurements exclude panel waits, physical card I/O, stack and
+driver allocations. One host run cannot establish physical latency.
 
 ## X4 Pro page turn performance
 
@@ -1089,7 +1115,8 @@ results see [X4 Pro evidence](#x4-pro-evidence).
 | [Diagnostic history](#round-43--daily-driver-reliability) | — | USB CSV receiver on macOS/Linux | — | — | Recording enabled on device · export pending |
 | [USB font installation](usb.md) | No | macOS/Linux sender | No | No | Device & USB → USB transfer · Bookerly and Literata installed over USB, touch retest pending |
 | Reading defaults and per-book reset | Aa → book override | L → This book or Use reading defaults | — | — | Home → Settings → Reading defaults and Text & layout → Use reading defaults |
-| Justified paragraphs | Aa | L → Alignment or `--justify` | — | — | Optional in daily firmware |
+| Justified paragraphs | Aa | L → Alignment or `--justify` | — | — | Default in daily firmware |
+| [EPUB paragraph and section spacing](#round-46--epub-paragraphs-and-section-breaks) | Publisher rules | Publisher rules | Shared core | Shared core | Auto indent and Book spacing on by default, global and per book |
 | Four margins, paragraph gap, indent, heavier text and automatic hyphens | Advanced layout | L → Advanced Typography or CLI | — | — | Advanced layout, defaults and overrides |
 | X4 cover grid, filename order and mark collections | — | — | — | — | Library heading, grid and order survive wake, collection resets on fresh open |
 | Find in book | — | / to find | — | — | — |

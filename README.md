@@ -869,6 +869,17 @@ The reader honors emphasis, strong text, superscripts and subscripts.
 It reads `font-style`, `font-weight`, super/subscript `vertical-align` and
 block `text-align` from inline declarations, head styles and local EPUB
 stylesheets. Simple element, class and ID selectors can be combined.
+
+The shared EPUB renderer also reads `text-indent`, vertical margins and
+padding, including shorthand and logical block sides. It accepts zero and
+nonnegative px, pt, em and rem lengths. Negative lengths and percentage-based
+vertical spacing are unsupported. Adjacent block spacing uses the larger gap.
+Lengths are bounded to keep small screens usable. Empty paragraphs,
+repeated line breaks and section boundaries retain a visual break without
+changing the text used for saved positions. On the X4 Pro, **Advanced
+layout → Indent → Auto** adds one em to ordinary paragraphs without a
+publisher rule. **Book spacing** controls the CSS spacing and indent rules.
+
 On macOS, Core Text supplies missing glyphs and shapes complex runs
 within a line. See [illustrations and internal links](#illustrated-epubs)
 for diagram and footnote controls.

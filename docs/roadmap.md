@@ -11,10 +11,10 @@ The entire flow works offline with directional controls, select and back.
 
 ## Round 46 · EPUB paragraphs and section breaks
 
-Start from integrated local main `a533146f`. Preserve the difference
-between a line break, an ordinary paragraph and a change of scene. Keep
-the normalized text and all book positions stable. Use the same layout
-when turning, preparing a page ahead, jumping and reopening a book.
+Integrated from local main `a533146f`. The shared renderer now distinguishes
+a line break, an ordinary paragraph and a change of scene. Formatting
+travels with style spans so saved text offsets stay stable. The reader
+rebuilds disposable text and page caches as needed.
 
 | Owner | Work and acceptance |
 | --- | --- |
@@ -23,10 +23,16 @@ when turning, preparing a page ahead, jumping and reopening a book.
 | Hardware · `codex/hardware-r46` | X4 reading defaults, book overrides and preference records. Check touch, page keys, reset and reopen. |
 | Integration · `codex/x4-calendar-integration` | Shared layout options, XHTML flow and cache representation, host compatibility, cross-platform checks, X4 simulator and firmware build. |
 
-CSS supplies block measurements to the XHTML flow. Layout and X4
-preferences use the shared core interface. Compare a zero paragraph
-gap with intentional space, check old saves and benchmark prepared
-turns. Track [results in parity](parity.md#round-46--epub-paragraphs-and-section-breaks).
+The X4 Pro starts with **Indent → Auto** and **Book spacing → On**.
+Older zero indents become Auto. To force a flush edge, choose **0 px**
+in Advanced layout. Other hosts honor supported publisher rules and
+retain their existing fallback when a book supplies no rule.
+
+[Validation and performance](parity.md#round-46--epub-paragraphs-and-section-breaks)
+cover the shared parser, layout, Web, Desktop and X4 simulator. On the
+next physical update, compare a known scene change against the same EPUB
+on another reader. Check that the page reopens at the saved passage after
+sleep and a font change. Exact page numbers can change with reflow.
 
 ## Round 45 · Full-featured, high-performance dictionaries
 
