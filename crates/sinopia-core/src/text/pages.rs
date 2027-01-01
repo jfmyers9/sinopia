@@ -328,10 +328,16 @@ impl Pages {
     // A cached window may begin exactly at a page boundary. Keep enough
     // preceding bytes for two LFs or a UTF-8 paragraph separator.
     fn context(metrics: &Metrics<'_>, start: usize) -> usize {
-        if metrics.options.indent == 0 && metrics.options.indent_mode != crate::IndentMode::Auto {
-            start
-        } else {
+        let options = metrics.options;
+        let needs_indent = match options.indent_mode {
+            crate::IndentMode::Publisher => !options.ignore_publisher_spacing,
+            crate::IndentMode::Auto => true,
+            crate::IndentMode::Fixed => false,
+        };
+        if needs_indent || options.indent != 0 {
             start.saturating_sub(3)
+        } else {
+            start
         }
     }
 
