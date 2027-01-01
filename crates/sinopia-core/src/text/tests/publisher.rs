@@ -109,3 +109,116 @@ fn inherited_style_and_script_wrapping_survive_reflow_with_single_font() {
     assert_eq!(crc32fast::hash(panel.pixels()), original);
     assert_eq!(reader.position(), anchor);
 }
+
+#[test]
+fn indent_overrides_preserve_author_spacing_and_scene_breaks_at_zero_gap() {
+    use crate::IndentMode::{Auto, Fixed, Publisher};
+
+    let body = "<h1>One</h1><p>Start</p><p>Next</p>\
+        <p style='text-indent:1.5em'>Deep</p><p style='text-indent:0'>Flush</p>\
+        <p style='margin-top:2em'>Later</p><p></p><p>After</p>";
+    let panel = frame(280, 520);
+    let style = TextStyle::new(20);
+    let file = epub_bytes(body);
+    for (mode, ignore, px, indents) in [
+        (Auto, false, 0, [0, 20, 30, 0, 0, 0]),
+        (Auto, true, 0, [0, 20, 20, 20, 20, 0]),
+        (Publisher, false, 0, [0, 0, 30, 0, 0, 0]),
+        (Fixed, false, 0, [0; 6]),
+        (Auto, false, 14, [14; 6]),
+    ] {
+        let mut book = TextReader::from_publication(
+            Publication::open(&file[..]).unwrap().into(),
+            0,
+            FONT,
+            &panel,
+            style,
+        )
+        .unwrap()
+        .with_layout(LayoutOptions {
+            indent_mode: mode,
+            ignore_publisher_spacing: ignore,
+            indent: px,
+            ..Default::default()
+        })
+        .unwrap();
+        book.set_justified(true);
+        let [title, start, next, deep, flush, later, after] = book.visible_lines().1 else {
+            panic!("expected one heading and six body lines");
+        };
+        assert_eq!(title.indent, 0);
+        assert_eq!(
+            [start, next, deep, flush, later, after].map(|l| l.indent),
+            indents
+        );
+        let step = next.top - start.top;
+        assert_eq!(deep.top - next.top, step);
+        assert_eq!(flush.top - deep.top, step);
+        assert_eq!(later.top - flush.top, step + if ignore { 0 } else { 40 });
+        assert_eq!(after.top - later.top, step + 20);
+        assert_eq!(
+            book.page_byte_at(60, style.margin + after.top as u16 - 5),
+            None
+        );
+        assert_eq!(
+            book.page_text(),
+            "One\n\nStart\n\nNext\n\nDeep\n\nFlush\n\nLater\n\nAfter\n"
+        );
+    }
+}
+
+#[test]
+fn large_gap_at_a_page_boundary_preserves_prerender_jump_and_restore() {
+    let body = "<p>A</p><p style='margin-top:7em;text-indent:7em'>B</p><p></p><p>C</p>";
+    let file = epub_bytes(body);
+    for height in [75, 98] {
+        let panel = || Frame::with_format(112, height, PixelFormat::Mono1, 14 * 98).unwrap();
+        let style = TextStyle::new(20);
+        let options = LayoutOptions {
+            indent_mode: crate::IndentMode::Auto,
+            ..Default::default()
+        };
+        let mut expected = panel();
+        let mut eager = TextReader::from_epub(epub_with_body(body), FONT, &expected, style)
+            .unwrap()
+            .with_layout(options)
+            .unwrap();
+        let mut book = TextReader::from_publication(
+            Publication::open(&file[..]).unwrap().into(),
+            0,
+            FONT,
+            &expected,
+            style,
+        )
+        .unwrap()
+        .with_layout(options)
+        .unwrap();
+        while book.index_chapter_idle().unwrap() {}
+        assert_eq!(book.progress().chapter_pages, Some(3));
+        for page in 2..=3 {
+            let mut jump = Jump::chapter_page(0, page);
+            while !jump.advance(&book).unwrap() {}
+            let anchor = jump.position().unwrap();
+            while book.prerender_next(&[], || Some(panel())) {}
+            assert!(book.next_ready());
+            assert!(book.try_turn(Input::Next).unwrap());
+            assert!(eager.try_turn(Input::Next).unwrap());
+            assert_eq!(book.position(), anchor);
+            assert_eq!(book.page_range(), eager.page_range());
+            let line = &book.visible_lines().1[0];
+            assert!(line.top <= 20);
+            if height == 98 {
+                assert_eq!(line.top, 20);
+            }
+            assert!(line.indent <= 62 / 3);
+            eager.render(&mut expected);
+            let mut actual = panel();
+            assert!(book.use_prerender(&mut actual));
+            assert_eq!(actual.pixels(), expected.pixels());
+            assert!(book.try_turn(Input::Previous).unwrap());
+            assert!(book.try_restore_position(anchor).unwrap());
+            book.render(&mut actual);
+            assert_eq!(actual.pixels(), expected.pixels());
+        }
+    }
+}

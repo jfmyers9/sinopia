@@ -375,9 +375,9 @@ fn automatic_first_lines_keep_their_indent_with_justification_and_reflow() {
 }
 
 #[test]
-fn auto_indent_survives_cache_boundaries_and_does_not_leak_to_continuations() {
+fn indent_survives_cache_boundaries_and_does_not_leak_to_continuations() {
     let body = format!(
-        "<p>{}blue</p><p>{}</p>",
+        "<p>{0}blue</p><p>{0}blue</p><p style='text-indent:1.5em'>{1}</p>",
         "automatic ".repeat(409),
         "photograph ".repeat(160)
     );
@@ -398,26 +398,44 @@ fn auto_indent_survives_cache_boundaries_and_does_not_leak_to_continuations() {
             })
             .unwrap()
     };
-    use crate::IndentMode::{Auto, Fixed};
-    let mut cold = open(Auto, false);
-    let mut target = None;
-    loop {
-        let start = cold.page_range().start;
-        let first = &cold.visible_lines().1[0];
-        assert_eq!(first.indent, if start == 4096 { 20 } else { 0 });
-        if start == 4096 {
-            target = Some(cold.position());
+    use crate::IndentMode::{Auto, Fixed, Publisher};
+    for (mode, ignore, indents) in [
+        (Auto, false, [20, 30]),
+        (Auto, true, [20, 20]),
+        (Publisher, false, [0, 30]),
+        (Fixed, false, [0, 0]),
+    ] {
+        let mut cold = open(mode, ignore);
+        // The first page is the same in these layouts, later pages differ.
+        assert_eq!(cold.indexed_pages(), 1);
+        let mut targets = Vec::new();
+        loop {
+            let start = cold.page_range().start;
+            let indent = match start {
+                4096 => indents[0],
+                8192 => indents[1],
+                _ => 0,
+            };
+            let first = &cold.visible_lines().1[0];
+            assert_eq!(first.indent, indent);
+            if start == 4096 || start == 8192 {
+                targets.push((cold.position(), indent));
+            }
+            if !cold.try_turn(Input::Next).unwrap() {
+                break;
+            }
         }
-        if !cold.try_turn(Input::Next).unwrap() {
-            break;
+        assert_eq!(targets.len(), 2);
+        for (target, indent) in targets.into_iter().rev() {
+            let mut warm = open(mode, ignore);
+            assert_eq!(warm.indexed_pages(), cold.indexed_pages());
+            assert!(warm.try_restore_position(target).unwrap());
+            assert_eq!(warm.position(), target);
+            assert_eq!(
+                warm.visible_lines().1[0].indent,
+                indent,
+                "{mode:?} {target:?}"
+            );
         }
     }
-    let mut warm = open(Auto, false);
-    assert_eq!(warm.indexed_pages(), cold.indexed_pages());
-    assert!(warm.try_restore_position(target.unwrap()).unwrap());
-    assert_eq!(warm.page_range().start, 4096);
-    assert_eq!(warm.visible_lines().1[0].indent, 20);
-    // The first page is identical in these layouts. Later pages can differ.
-    assert_eq!(open(Fixed, false).indexed_pages(), 1);
-    assert_eq!(open(Auto, true).indexed_pages(), 1);
 }

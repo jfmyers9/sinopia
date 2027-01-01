@@ -92,3 +92,12 @@ fn hostile_line_caps_even_declined_calls_and_ink_storage() {
     assert_eq!(CALLS.load(Ordering::Relaxed), 64);
     assert!(INK.load(Ordering::Relaxed) <= 1024 * 1024);
 }
+
+#[test]
+fn a_block_margin_on_the_first_glyph_keeps_its_shaped_run_intact() {
+    let mut panel = frame(480, 800);
+    let book = epub_with_body("<p style='margin-top:1em'><strong>海岸</strong></p>");
+    let mut reader = TextReader::from_epub(book, FONT, &panel, TextStyle::new(24)).unwrap();
+    reader.set_shaper(reverse);
+    reader.render(&mut panel);
+}
