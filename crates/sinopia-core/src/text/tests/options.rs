@@ -319,3 +319,105 @@ fn paragraph_spacing_keeps_hard_breaks_and_does_not_indent_a_continuation() {
         );
     }
 }
+
+#[test]
+fn automatic_first_lines_keep_their_indent_with_justification_and_reflow() {
+    let body = "<p>First.</p><p>April brought rain and a cold wind to the coast.\
+                <br/>Blue sky.</p><p>Evening.</p>";
+    let file = epub_bytes(body);
+    let opts = LayoutOptions {
+        indent_mode: crate::IndentMode::Auto,
+        ..Default::default()
+    };
+    for format in [PixelFormat::Mono1, PixelFormat::Gray8] {
+        let mut panel = Frame::with_format(286, 380, format, 286 * 380).unwrap();
+        let style = TextStyle::new(20);
+        let mut book = TextReader::from_publication(
+            Publication::open(&file[..]).unwrap().into(),
+            0,
+            FONT,
+            &panel,
+            style,
+        )
+        .unwrap()
+        .with_layout(opts)
+        .unwrap();
+        let anchor = book.position();
+        for size in [20, 24] {
+            if size != style.font_size {
+                assert!(book.try_restyle(FONT, TextStyle::new(size)).unwrap());
+            }
+            for justified in [true, false, true] {
+                book.set_justified(justified);
+                let mut at = 0;
+                let lines = book.visible_lines().1;
+                assert!(lines.len() >= 5);
+                for line in lines {
+                    let content = &book.page_text()[at..line.end];
+                    let indent = if content.starts_with("April") || content.starts_with("Evening") {
+                        size
+                    } else {
+                        0
+                    };
+                    assert_eq!(line.indent, indent, "{content:?}");
+                    let y = book.metrics.top() as u16 + line.top as u16 + 5;
+                    let left = book.metrics.left() as u16 + indent;
+                    assert_eq!(book.page_byte_at(left - 1, y), None);
+                    assert_eq!(book.page_byte_at(left, y), Some(at));
+                    at = line.end;
+                }
+                assert_eq!(at, book.page_text().len());
+                assert_eq!(book.position(), anchor);
+                book.render(&mut panel);
+            }
+        }
+    }
+}
+
+#[test]
+fn auto_indent_survives_cache_boundaries_and_does_not_leak_to_continuations() {
+    let body = format!(
+        "<p>{}blue</p><p>{}</p>",
+        "automatic ".repeat(409),
+        "photograph ".repeat(160)
+    );
+    let file = epub_bytes(&body);
+    let panel = frame(220, 158);
+    let cache = Cache::default();
+    let open = |mode, ignore| {
+        let book = Publication::open(file.as_slice())
+            .unwrap()
+            .with_cache(cache.clone());
+        TextReader::from_publication(Rc::new(book), 0, FONT, &panel, TextStyle::new(20))
+            .unwrap()
+            .with_layout(LayoutOptions {
+                paragraph_gap: u16::MAX,
+                indent_mode: mode,
+                ignore_publisher_spacing: ignore,
+                ..Default::default()
+            })
+            .unwrap()
+    };
+    use crate::IndentMode::{Auto, Fixed};
+    let mut cold = open(Auto, false);
+    let mut target = None;
+    loop {
+        let start = cold.page_range().start;
+        let first = &cold.visible_lines().1[0];
+        assert_eq!(first.indent, if start == 4096 { 20 } else { 0 });
+        if start == 4096 {
+            target = Some(cold.position());
+        }
+        if !cold.try_turn(Input::Next).unwrap() {
+            break;
+        }
+    }
+    let mut warm = open(Auto, false);
+    assert_eq!(warm.indexed_pages(), cold.indexed_pages());
+    assert!(warm.try_restore_position(target.unwrap()).unwrap());
+    assert_eq!(warm.page_range().start, 4096);
+    assert_eq!(warm.visible_lines().1[0].indent, 20);
+    // The first page is identical in these layouts. Later pages can differ.
+    assert_eq!(open(Fixed, false).indexed_pages(), 1);
+    assert_eq!(open(Auto, true).indexed_pages(), 1);
+}
