@@ -5,7 +5,7 @@ use crate::{
     x4::{Event, menu::Rect},
 };
 use sinopia_core::{
-    Input, LayoutOptions, TextStyle,
+    IndentMode, Input, LayoutOptions, TextStyle,
     controls::{
         TypeCatalog, TypeSettings,
         type_draft::{Bounds, Field as Setting, TypeDraft},
@@ -41,6 +41,7 @@ impl Preferences {
 
     fn default_layout() -> LayoutOptions {
         LayoutOptions {
+            indent_mode: IndentMode::Auto,
             hyphenate: true,
             ..LayoutOptions::default()
         }
@@ -70,6 +71,7 @@ enum Field {
     Type(Setting),
     Secondary,
     PageMode,
+    BookSpacing,
     QuickWeight,
     ClearLayout,
     ShowPreview,
@@ -87,7 +89,7 @@ const ROWS: [(Field, usize); 5] = [
     (Type(Gap), 352),
     (Type(Alignment), 480),
 ];
-const ADVANCED: [(Field, usize); 8] = [
+const ADVANCED: [(Field, usize); 9] = [
     (Type(Left), 128),
     (Type(Right), 192),
     (Type(Top), 256),
@@ -96,6 +98,7 @@ const ADVANCED: [(Field, usize); 8] = [
     (Type(Indent), 448),
     (Type(Weight), 512),
     (Type(Hyphens), 576),
+    (BookSpacing, 640),
 ];
 const MODE: usize = 544;
 const SWITCH: usize = 608;
@@ -135,7 +138,11 @@ fn valid_layout(layout: LayoutOptions) -> bool {
         .flatten()
         .all(|px| px <= MAX_MARGIN)
         && layout.paragraph_gap <= MAX_GAP
-        && layout.indent <= MAX_INDENT
+        && match layout.indent_mode {
+            IndentMode::Auto => layout.indent == 0,
+            IndentMode::Fixed => layout.indent <= MAX_INDENT,
+            IndentMode::Publisher => false,
+        }
 }
 
 fn valid(style: TextStyle) -> bool {
@@ -152,7 +159,16 @@ pub(crate) struct Editor {
 }
 
 impl Editor {
-    pub(crate) fn new(prefs: Preferences, book: bool) -> Self {
+    pub(crate) fn new(mut prefs: Preferences, book: bool) -> Self {
+        // A failed X4 reflow can leave the basic device layout active.
+        // The X4 editor exposes only Auto and fixed pixel values.
+        if prefs.layout.indent_mode == IndentMode::Publisher {
+            prefs.layout.indent_mode = if prefs.layout.indent == 0 {
+                IndentMode::Auto
+            } else {
+                IndentMode::Fixed
+            };
+        }
         Self {
             draft: prefs,
             book,
@@ -285,9 +301,8 @@ impl Editor {
                     }
                     let options = match field {
                         PageMode | QuickWeight if self.advanced() => break,
-                        PageMode | Type(Alignment) | Type(Weight) | QuickWeight | Type(Hyphens) => {
-                            choices(cy)
-                        }
+                        BookSpacing | PageMode | Type(Alignment) | Type(Weight) | QuickWeight
+                        | Type(Hyphens) => choices(cy),
                         _ => steps(cy),
                     };
                     if let Some(side) = options.iter().position(|rect| rect.contains(x, y)) {
@@ -371,6 +386,17 @@ impl Editor {
         self.focus = field;
         match field {
             PageMode => self.draft.quiet = right,
+            BookSpacing => self.draft.layout.ignore_publisher_spacing = !right,
+            // Auto sits one step below explicit zero. Keep the normal pixel
+            // stepper for every other adjustment.
+            Type(Indent) if self.draft.layout.indent_mode == IndentMode::Auto => {
+                if right {
+                    self.draft.layout.indent_mode = IndentMode::Fixed;
+                }
+            }
+            Type(Indent) if !right && self.draft.layout.indent == 0 => {
+                self.draft.layout.indent_mode = IndentMode::Auto;
+            }
             Secondary | ClearLayout | ShowPreview => return Action::None,
             QuickWeight => {
                 self.adjust_type(Weight, right, catalog);

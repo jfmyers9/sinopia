@@ -4,7 +4,9 @@
 #[path = "support/card.rs"]
 mod card;
 
-use sinopia_core::{Display, Frame, Input as Page, LayoutOptions, ReadingPosition, touch::Gesture};
+use sinopia_core::{
+    Display, Frame, IndentMode, Input as Page, LayoutOptions, ReadingPosition, touch::Gesture,
+};
 use sinopia_esp32::{
     checksum,
     waveshare::Button,
@@ -84,7 +86,14 @@ fn cancelling_advanced_settings_preserves_the_page_and_never_saves_a_draft() {
     send(
         &mut reader,
         &mut panel,
-        &[NEXT, tap(420, 512), tap(240, 576), DONE],
+        &[
+            NEXT,
+            tap(420, 512),
+            tap(240, 576),
+            tap(420, 448),
+            tap(240, 640),
+            DONE,
+        ],
     );
     assert_eq!(reader.app().session().tools().totals(), paused);
     send(&mut reader, &mut panel, &[CANCEL]);
@@ -98,6 +107,7 @@ fn cancelling_advanced_settings_preserves_the_page_and_never_saves_a_draft() {
         session.reader().layout_options(),
         LayoutOptions {
             hyphenate: true,
+            indent_mode: IndentMode::Auto,
             ..LayoutOptions::default()
         }
     );
@@ -138,7 +148,8 @@ fn advanced_defaults_override_and_reset_survive_cold_wake_at_the_same_byte() {
     let previous = fs::read(position.with_extension("bak")).ok();
     let global = LayoutOptions {
         paragraph_gap: 1,
-        indent: 1,
+        indent: 0,
+        indent_mode: IndentMode::Fixed,
         hyphenate: true,
         ..Default::default()
     };
@@ -156,6 +167,8 @@ fn advanced_defaults_override_and_reset_survive_cold_wake_at_the_same_byte() {
             tap(420, 256),
             tap(240, 320),
             tap(420, 512),
+            tap(240, 640),
+            tap(240, 448),
             DONE,
             APPLY,
         ],
@@ -166,6 +179,8 @@ fn advanced_defaults_override_and_reset_survive_cold_wake_at_the_same_byte() {
         top: Some(margin + 1),
         bottom: Some(margin - 1),
         bold: true,
+        ignore_publisher_spacing: true,
+        indent_mode: IndentMode::Auto,
         ..global
     };
     check(&reader, anchor, custom);
@@ -194,7 +209,7 @@ fn advanced_defaults_override_and_reset_survive_cold_wake_at_the_same_byte() {
     check(&reader, anchor, custom);
     send(&mut reader, &mut panel, &[SELECT, BOOK, tap(240, 672)]);
     let updated = LayoutOptions {
-        indent: 2,
+        indent: 1,
         ..global
     };
     check(&reader, anchor, updated);

@@ -3,7 +3,7 @@
 use super::{Preferences, TextStyle, TypeCatalog, TypeSettings, valid, valid_layout};
 use crate::{DEFAULT_SIZE, sdcard::decode_size};
 use alloc::{format, string::ToString};
-use sinopia_core::{BookId, LayoutOptions};
+use sinopia_core::{BookId, IndentMode, LayoutOptions};
 use sinopia_storage::fat;
 use std::{
     fs, io,
@@ -17,6 +17,55 @@ use sinopia_device::typography::{PackedType as Stored, face_id};
 // followed by one hex flag digit. FF is reserved for an inherited edge.
 // The high bit selects Quiet page. Older records leave it clear.
 const VERSION: u8 = 2;
+// Only use v3 for the two new choices. Older readers can still open
+// ordinary v2 preferences. Restrict this encoding to X4 records since
+// other devices have their own ranges and use the shared PackedType.
+const SPACING_VERSION: u8 = 3;
+const FIXED_ZERO: u16 = 97;
+const IGNORE_SPACING: u16 = 0x80;
+const _: () = assert!(super::MAX_INDENT + 1 == FIXED_ZERO && FIXED_ZERO < IGNORE_SPACING);
+
+fn version(layout: LayoutOptions) -> u8 {
+    if layout.ignore_publisher_spacing
+        || (layout.indent == 0 && layout.indent_mode == IndentMode::Fixed)
+    {
+        SPACING_VERSION
+    } else {
+        VERSION
+    }
+}
+
+fn encode(mut stored: Stored) -> Option<alloc::string::String> {
+    let layout = &mut stored.layout;
+    if layout.indent == 0 && layout.indent_mode == IndentMode::Fixed {
+        layout.indent = FIXED_ZERO;
+    }
+    if layout.ignore_publisher_spacing {
+        layout.indent |= IGNORE_SPACING;
+    }
+    stored.encode()
+}
+
+fn unpack(payload: &str, v: u8) -> Option<Stored> {
+    let mut stored = Stored::decode(payload)?;
+    let layout = &mut stored.layout;
+    if v == SPACING_VERSION {
+        layout.ignore_publisher_spacing = layout.indent & IGNORE_SPACING != 0;
+        layout.indent &= !IGNORE_SPACING;
+    }
+    // Old zero records did not distinguish the default from a user
+    // selecting zero. Give them Auto without rewriting the file.
+    layout.indent_mode = match layout.indent {
+        0 => IndentMode::Auto,
+        FIXED_ZERO if v == SPACING_VERSION => {
+            layout.indent = 0;
+            IndentMode::Fixed
+        }
+        _ => IndentMode::Fixed,
+    };
+    (version(*layout) == v).then_some(stored)
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Record {
     version: u8,
@@ -44,7 +93,10 @@ fn legacy(payload: &str) -> Option<Stored> {
     Some(Stored {
         face: u64::from_str_radix(id, 16).ok()?,
         style,
-        layout: LayoutOptions::default(),
+        layout: LayoutOptions {
+            indent_mode: IndentMode::Auto,
+            ..Default::default()
+        },
         justified,
         quiet: false,
     })
@@ -59,6 +111,7 @@ fn decode(text: &str) -> Option<Record> {
     let version = match version {
         "1" => 1,
         "2" => VERSION,
+        "3" => SPACING_VERSION,
         _ => return None,
     };
     let (scope, payload) = rest.split_once(' ')?;
@@ -66,13 +119,13 @@ fn decode(text: &str) -> Option<Record> {
         "global" => None,
         id => Some(BookId::from_key(id)?),
     };
-    let value = if payload == "inherit" && book.is_some() {
+    let value = if payload == "inherit" && book.is_some() && version <= VERSION {
         None
     } else {
         let stored = if version == 1 {
             legacy(payload)?
         } else {
-            Stored::decode(payload)?
+            unpack(payload, version)?
         };
         if !valid(stored.style) || !valid_layout(stored.layout) {
             return None;
@@ -117,8 +170,9 @@ fn save(root: &Path, record: Record) -> io::Result<()> {
         .map_or_else(|| "global".into(), |id| id.to_string());
     let fields = match record.value {
         Some(value) => {
-            let packed = value.encode().ok_or(io::ErrorKind::InvalidInput)?;
-            format!("{VERSION} {scope} {packed}")
+            let packed = encode(value).ok_or(io::ErrorKind::InvalidInput)?;
+            let version = record.version;
+            format!("{version} {scope} {packed}")
         }
         None => format!("{VERSION} {scope} inherit"),
     };
@@ -141,7 +195,7 @@ pub(crate) fn store(
     save(
         root,
         Record {
-            version: VERSION,
+            version: version(prefs.layout),
             book,
             value: Some(Stored {
                 face: id,
@@ -236,7 +290,10 @@ pub(crate) fn load(
                 settings,
                 justified: false,
                 quiet: false,
-                layout: LayoutOptions::default(),
+                layout: LayoutOptions {
+                    indent_mode: IndentMode::Auto,
+                    ..Default::default()
+                },
             };
         }
     }

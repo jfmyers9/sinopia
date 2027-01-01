@@ -5,7 +5,7 @@ use super::{
 use crate::x4::menu::draw::{arrow, fill, invert, outline, sheet};
 use alloc::format;
 use sinopia_core::controls::type_draft::{Field::*, Value};
-use sinopia_core::{Frame, PixelFormat, controls::bookshelf::Labels};
+use sinopia_core::{Frame, IndentMode, PixelFormat, controls::bookshelf::Labels};
 use std::io;
 
 struct Page<'a> {
@@ -194,6 +194,11 @@ impl Editor {
             let setting = match field {
                 Type(setting) => setting,
                 QuickWeight => Weight,
+                BookSpacing => {
+                    page.name(y, "Book spacing", self.focus == field);
+                    page.pair(y, "Off", "On", !draft.layout.ignore_publisher_spacing);
+                    continue;
+                }
                 PageMode => {
                     page.name(y, "Page", self.focus == field);
                     page.pair(y, "Book page", "Quiet page", self.draft.quiet);
@@ -231,6 +236,11 @@ impl Editor {
                 Value::Choice(off, on, active) => {
                     page.pair(y, off, on, active);
                     continue;
+                }
+                Value::Pixels(_)
+                    if setting == Indent && draft.layout.indent_mode == IndentMode::Auto =>
+                {
+                    "Auto".into()
                 }
                 Value::Pixels(px) => format!("{px} px"),
                 Value::Inherited(_) => "Auto".into(),

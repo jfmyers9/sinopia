@@ -480,9 +480,21 @@ Hold Next again to return.
 extends your usual tap zones to the bottom edge. Both modes keep the
 same line breaks and reserve room for the highlight controls. In Quiet page, tap the center to see the current chapter and percentage.
 **Advanced layout** sets each edge separately, paragraph spacing, first-line
-indent, heavier strokes and optional hyphenation. At 0 px, paragraphs in
-the book and footnotes use ordinary line spacing. A positive gap adds that
-many pixels between paragraphs. The X4 Pro starts with **Justified** and
+indent, heavier strokes and optional hyphenation.
+
+- **Indent → Auto** follows the book's indentation. Where the book gives
+  no rule, ordinary paragraphs indent by one em at your current font size.
+  Tap **+** once for an explicit **0 px** or keep going for a fixed indent.
+  Tap **−** at zero to return to **Auto**. Older saved values of zero
+  become Auto. Existing positive indents stay fixed.
+- **Book spacing** starts on. Turn it off to ignore the publisher's CSS
+  indentation and vertical spacing. Structural scene breaks still apply.
+- **Para gap** controls extra space between ordinary paragraphs in the book
+  and footnotes. At **0 px** it adds none. An intentional section break
+  can still leave a gap.
+
+Choose **Done → Apply** to save. **Reset** in Advanced layout restores Auto
+and Book spacing in the draft. The X4 Pro starts with **Justified** and
 **Hyphens** on. Saved reading defaults and book overrides take priority.
 Justified text balances adjacent body lines and leaves headings and
 paragraph endings unstretched. **Hyphens**

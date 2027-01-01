@@ -49,7 +49,10 @@ fn sample(font: usize) -> Preferences {
         },
         justified: true,
         quiet: false,
-        layout: LayoutOptions::default(),
+        layout: LayoutOptions {
+            indent_mode: IndentMode::Auto,
+            ..Default::default()
+        },
     }
 }
 
@@ -65,6 +68,8 @@ fn fresh_defaults_apply_without_writes_and_saved_opt_out_wins() {
     let get = |book| load(root, book, &fonts, default_settings());
     let fresh = get(None);
     assert!(fresh.justified && fresh.layout.hyphenate);
+    assert_eq!(fresh.layout.indent_mode, IndentMode::Auto);
+    assert!(!fresh.layout.ignore_publisher_spacing);
     assert_eq!(get(Some(id())), fresh);
     assert!(!root.join("Sinopia").exists());
 
@@ -108,7 +113,10 @@ fn reset_tracks_later_global_changes_and_never_revives_the_legacy_save() {
             settings: old,
             justified: false,
             quiet: false,
-            layout: LayoutOptions::default(),
+            layout: LayoutOptions {
+                indent_mode: IndentMode::Auto,
+                ..Default::default()
+            },
         }
     );
     store(root, book, &fonts, sample(1)).unwrap();
@@ -242,7 +250,10 @@ fn touch_respects_control_bounds_and_only_commits_on_apply() {
         },
         justified: false,
         quiet: false,
-        layout: LayoutOptions::default(),
+        layout: LayoutOptions {
+            indent_mode: IndentMode::Auto,
+            ..Default::default()
+        },
     };
     assert_eq!(editor.input(tap(340, 748), &fonts), Action::Apply(edited));
     let mut book = Editor::new(edited, true);
@@ -389,7 +400,10 @@ fn applying_at_a_saved_passage_does_not_replace_progress_or_start_a_session() {
             settings: default_settings(),
             justified: false,
             quiet: false,
-            layout: LayoutOptions::default(),
+            layout: LayoutOptions {
+                indent_mode: IndentMode::Auto,
+                ..Default::default()
+            },
         },
         true,
     );
@@ -442,6 +456,8 @@ fn version_one_migrates_only_on_apply_and_survives_a_torn_upgrade() {
         bottom: Some(25),
         paragraph_gap: MAX_GAP,
         indent: MAX_INDENT,
+        indent_mode: IndentMode::Fixed,
+        ignore_publisher_spacing: false,
         bold: true,
         hyphenate: true,
     };
@@ -517,18 +533,20 @@ fn keys_and_taps_edit_the_same_advanced_draft_in_both_scopes() {
             top: Some(22),
             bottom: Some(20),
             paragraph_gap: 1,
-            indent: 1,
+            indent: 0,
+            indent_mode: IndentMode::Fixed,
+            ignore_publisher_spacing: true,
             bold: true,
             hyphenate: true,
         };
-        for (row, y) in [128, 192, 256, 320, 384, 448, 512, 576]
+        for (row, y) in [128, 192, 256, 320, 384, 448, 512, 576, 640]
             .into_iter()
             .enumerate()
         {
             if row > 0 {
                 assert_eq!(keys.input(chord, &fonts), Action::Redraw);
             }
-            let decrease = matches!(row, 1 | 3);
+            let decrease = matches!(row, 1 | 3 | 8);
             let key = if decrease {
                 Input::Previous
             } else {
@@ -580,6 +598,8 @@ fn advanced_labels_leave_clear_gutters_and_use_one_strip() {
         bottom: Some(160),
         paragraph_gap: MAX_GAP,
         indent: MAX_INDENT,
+        indent_mode: IndentMode::Fixed,
+        ignore_publisher_spacing: false,
         bold: true,
         hyphenate: true,
     };
@@ -589,6 +609,8 @@ fn advanced_labels_leave_clear_gutters_and_use_one_strip() {
     let used = allocation_counter::measure(|| editor.draw(&mut frame, &fonts).unwrap());
     assert!(used.bytes_max < 16 * 1024, "{used:?}");
     assert_eq!(used.bytes_current, 0);
+    let labels = sinopia_core::controls::bookshelf::Labels::new(sinopia_fonts::SANS).unwrap();
+    assert_eq!(labels.fit(26., "Book spacing", 140), "Book spacing".len());
     for (_, cy) in ADVANCED {
         for y in cy - HALF..cy + HALF {
             for x in (164..168).chain(456..460) {
@@ -765,4 +787,81 @@ fn preview_is_reachable_and_reversible_with_buttons_alone() {
         assert_eq!(press(Button::Tools), Action::Redraw); // wrap to Size
         assert_eq!(press(Button::Middle), Action::Apply(original));
     }
+}
+
+#[test]
+fn fixed_zero_is_distinct_from_auto_across_apply_reload_and_reset() {
+    let fonts = Fonts(FONT);
+    let card = Card::new();
+    let mut editor = Editor::new(sample(0), true);
+    let inc = tap(420, 448);
+    let dec = tap(240, 448);
+    assert_eq!(editor.input(tap(240, 608), &fonts), Action::Redraw);
+    for (event, mode, indent) in [
+        (inc, IndentMode::Fixed, 0),
+        (inc, IndentMode::Fixed, 1),
+        (dec, IndentMode::Fixed, 0),
+        (dec, IndentMode::Auto, 0),
+        (inc, IndentMode::Fixed, 0),
+    ] {
+        assert_eq!(editor.input(event, &fonts), Action::Redraw);
+        assert_eq!(editor.draft.layout.indent_mode, mode);
+        assert_eq!(editor.draft.layout.indent, indent);
+    }
+    assert_eq!(editor.input(tap(340, 748), &fonts), Action::Redraw);
+    let Action::Apply(draft) = editor.input(tap(340, 748), &fonts) else {
+        panic!()
+    };
+    let book = Some(id());
+    let path = card.0.join(format!("Sinopia/appearance/{}.txt", id()));
+    store(&card.0, book, &fonts, draft).unwrap();
+    let get = || load(&card.0, book, &fonts, default_settings());
+    assert_eq!(get(), draft);
+    let data = fs::read(&path).unwrap();
+    assert_eq!(data.len(), 64);
+    assert!(data.starts_with(b"3 "));
+    for (mode, px) in [
+        (IndentMode::Auto, 0),
+        (IndentMode::Fixed, 0),
+        (IndentMode::Fixed, MAX_INDENT),
+    ] {
+        let mut changed = draft;
+        changed.layout.indent = px;
+        changed.layout.indent_mode = mode;
+        changed.layout.ignore_publisher_spacing = true;
+        changed.layout.paragraph_gap = MAX_GAP;
+        store(&card.0, book, &fonts, changed).unwrap();
+        assert_eq!(get(), changed);
+    }
+    reset(&card.0, id()).unwrap();
+    assert_eq!(get().layout, Preferences::default_layout());
+}
+
+#[test]
+fn only_valid_spacing_codes_survive_the_record_checksum() {
+    let fonts = Fonts(FONT);
+    let card = Card::new();
+    let dir = card.0.join("Sinopia/appearance");
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("global.txt");
+    let face = typography::face_id(&fonts, 1).unwrap();
+    let write = |version, byte| {
+        let fields = format!("{version} global {face:016x}1c1507ffffffff00{byte:02x}7");
+        fs::write(
+            &path,
+            format!("{fields} {:08x}\n", crc32fast::hash(fields.as_bytes())),
+        )
+        .unwrap();
+    };
+    let get = || load(&card.0, None, &fonts, default_settings());
+    let fallback = get();
+    for (version, code) in [(2, 97), (2, 128), (3, 96), (3, 98), (3, 255)] {
+        write(version, code);
+        assert_eq!(get(), fallback);
+    }
+    write(2, 22);
+    let prefs = get();
+    assert_eq!(prefs.layout.indent_mode, IndentMode::Fixed);
+    assert_eq!(prefs.layout.indent, 22);
+    assert!(!prefs.layout.ignore_publisher_spacing);
 }
